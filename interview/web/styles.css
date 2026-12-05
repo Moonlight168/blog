@@ -53,6 +53,12 @@ main { height: calc(100vh - 72px); }
 .page { height: 100%; overflow-y: auto; padding: 48px max(28px, 8vw); }.page-title { display: flex; justify-content: space-between; align-items: start; }/* 简介与评分标准入口同一行：入口 margin-left:auto 靠右，align-items 保证与简介垂直居中。
    这一行必须是 .page 的直接子元素（占满整宽），否则右边缘只能对齐到标题列、对不齐页面右侧。 */
 .page-sub { display: flex; align-items: center; gap: 16px; margin: 0 0 20px; }.page-sub .muted { margin: 0; }
+/* 面试历史头部：桌面保持「标题/按钮」一行 +「说明/评分标准」一行 */
+.history-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 16px; align-items: start; margin-bottom: 20px; }
+.history-head .history-title { grid-area: 1 / 1; }
+.history-head .history-note { grid-area: 2 / 1; margin: 0; }
+.history-head .history-cta { grid-area: 1 / 2; justify-self: end; }
+.history-head .score-guide-toggle { grid-area: 2 / 2; justify-self: end; margin: 0; }
 .score-guide-toggle { display: flex; align-items: center; gap: 8px; margin-left: auto; padding: 6px 12px; border: 1px solid #e6e2d8; border-radius: 999px; background: #fffefa; color: #79827f; font: inherit; font-size: 12px; white-space: nowrap; cursor: pointer; }.score-guide-toggle:hover { border-color: #d8d3c6; background: #faf9f5; }
 .score-guide-card { margin: 0 0 18px; border: 1px solid #e6e2d8; border-radius: 12px; background: #fffefa; overflow: hidden; }
 .score-guide-table { width: 100%; border-collapse: collapse; font-size: 12px; }.score-guide-table td { padding: 7px 16px; border-top: 1px solid #f0ede4; color: #56615d; }.score-guide-table tr:first-child td { border-top: 0; }.score-guide-table .score-range { width: 96px; color: #b17c25; font: 600 12px ui-monospace, monospace; white-space: nowrap; }.score-guide-table strong { color: #173f36; }
@@ -332,7 +338,7 @@ main { height: calc(100vh - 72px); height: calc(100dvh - 72px); }
   .brand { flex: none; }
   .brand strong { font-size: 15px; }
   /* 导航保持一行，放不下就横向滚动；不要 sticky/backdrop，避免部分内核吞点击 */
-  nav { flex: 1; min-width: 0; flex-wrap: nowrap; gap: 4px; justify-content: flex-start; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+  nav { flex: 1; min-width: 0; margin-left: 8px; flex-wrap: nowrap; gap: 4px; justify-content: flex-start; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
   nav::-webkit-scrollbar { display: none; }
   nav a { flex: 0 0 auto; padding: 6px 9px; font-size: 13px; white-space: nowrap; }
 
@@ -370,11 +376,6 @@ main { height: calc(100vh - 72px); height: calc(100dvh - 72px); }
   .two-cols { grid-template-columns: 1fr; }
 
   /* 面试历史：手机版重新排版 —— 标题与按钮上下排，筛选两列，日期/重置/计数各占整行 */
-  .page-title { flex-direction: column; align-items: stretch; gap: 10px; }
-  .page-title > a { display: block; width: 100%; }
-  .page-title .n-button { width: 100%; }
-  .page-sub { flex-direction: column; align-items: stretch; gap: 8px; }
-  .score-guide-toggle { margin-left: 0; align-self: flex-start; white-space: normal; }
   .history-filters { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; align-items: center; margin: 4px 0 16px; }
   .filter-series, .filter-person, .filter-status, .filter-range { width: 100%; min-width: 0; }
   .filter-status, .filter-range, .history-filters > .n-button, .history-count { grid-column: 1 / -1; }
@@ -406,16 +407,13 @@ main { height: calc(100vh - 72px); height: calc(100dvh - 72px); }
 
   .si-toolbar, .re-toolbar { gap: 8px; }
 
-  /* 面试历史头部：标题居左、说明居右；下一行左边评分标准、右边开始新面试 */
-  .history-page { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 42%); column-gap: 10px; row-gap: 8px; align-content: start; }
-  .history-page .page-title, .history-page .page-sub { display: contents; }
-  .history-page .page-title > div { grid-row: 1; grid-column: 1; }
-  .history-page .page-sub .muted { grid-row: 1; grid-column: 2; align-self: center; justify-self: end; max-width: 100%; margin: 0; text-align: right; font-size: 12px; line-height: 1.5; }
-  .history-page .score-guide-toggle { grid-row: 2; grid-column: 1; justify-self: start; margin: 0; }
-  .history-page .page-title > a { grid-row: 2; grid-column: 2; justify-self: end; width: auto; }
-  .history-page .page-title .n-button { width: auto; }
-  .history-page > *:not(.page-title):not(.page-sub) { grid-column: 1 / -1; }
-  .history-page .history-filters { margin: 6px 0 16px; }
+  /* 面试历史头部：上一行标题 + 右侧说明（不换行），下一行评分标准 + 右侧开始新面试 */
+  .history-head { column-gap: 10px; row-gap: 8px; margin-bottom: 12px; }
+  .history-head .history-title { grid-area: 1 / 1; }
+  .history-head .history-note { grid-area: 1 / 2; justify-self: end; margin: 0; text-align: right; white-space: nowrap; font-size: 12px; }
+  .history-head .score-guide-toggle { grid-area: 2 / 1; justify-self: start; margin: 0; }
+  .history-head .history-cta { grid-area: 2 / 2; justify-self: end; width: auto; }
+  .history-head .history-cta .n-button { width: auto; }
 }
 
 /* 按住说话：手机上没有空格键，长按这个按钮走同一套录音逻辑 */

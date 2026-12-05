@@ -136,17 +136,14 @@ function resetFilters() {
 
 <template>
   <section class="page history-page">
-    <div class="page-title">
-      <div><div class="eyebrow">SESSION ARCHIVE</div><h1>面试历史</h1></div>
-      <router-link to="/"><n-button type="primary">开始新面试</n-button></router-link>
-    </div>
-
-    <div class="page-sub">
-      <p class="muted">回看问题、原始回答和逐题点评。</p>
+    <div class="history-head">
+      <div class="history-title"><div class="eyebrow">SESSION ARCHIVE</div><h1>面试历史</h1></div>
+      <p class="muted history-note">回看问题、原始回答和逐题点评。</p>
       <button class="score-guide-toggle" @click="showGuide = !showGuide">
         <span class="eyebrow">评分标准</span>
         <span>每题 0–100 分{{ showGuide ? "，收起" : "，展开" }}</span>
       </button>
+      <router-link class="history-cta" to="/"><n-button type="primary">开始新面试</n-button></router-link>
     </div>
 
     <div v-if="showGuide" class="score-guide-card">
