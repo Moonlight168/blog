@@ -310,6 +310,8 @@ const SPLIT_THEME = { resizableTriggerColor: "#eae7de", resizableTriggerColorHov
 const PREVIEW_WIDTH_KEY = "resume-preview-width";
 const bodyEl = ref<HTMLElement>();
 const containerWidth = ref(0);
+/** 编辑器主体的实际高度：手机上按它的一半分上下栏，不能拿窗口高度算 */
+const bodyHeight = ref(0);
 /** 第一栏（预览）的宽度，px 字符串 */
 const previewSize = ref(`${MIN_PREVIEW}px`);
 const dragging = ref(false);
@@ -318,9 +320,9 @@ const narrow = ref(false);
 let narrowQuery: MediaQueryList | undefined;
 const syncNarrow = () => { narrow.value = narrowQuery?.matches ?? false; };
 const splitDirection = computed(() => (narrow.value ? "vertical" : "horizontal"));
-const splitSize = computed(() => (narrow.value ? `${Math.round(window.innerHeight * 0.45)}px` : previewSize.value));
-const splitMin = computed(() => (narrow.value ? "200px" : `${MIN_PREVIEW}px`));
-const splitMax = computed(() => (narrow.value ? `${Math.round(window.innerHeight * 0.7)}px` : `${maxPreview.value}px`));
+const splitSize = computed(() => (narrow.value ? `${Math.round((bodyHeight.value || window.innerHeight) / 2)}px` : previewSize.value));
+const splitMin = computed(() => (narrow.value ? "160px" : `${MIN_PREVIEW}px`));
+const splitMax = computed(() => (narrow.value ? `${Math.max(200, bodyHeight.value - 160)}px` : `${maxPreview.value}px`));
 
 const maxPreview = computed(() => Math.max(MIN_PREVIEW, containerWidth.value - SPLIT_TRIGGER - MIN_CHAT));
 function clampPreview(px: number) {
@@ -334,6 +336,7 @@ function syncContainer() {
   const width = bodyEl.value?.clientWidth ?? 0;
   if (!width) return;
   containerWidth.value = width;
+  bodyHeight.value = bodyEl.value?.clientHeight ?? 0;
   const stored = Number(localStorage.getItem(PREVIEW_WIDTH_KEY));
   // 默认把右栏留在 380px（同样要扣掉拖动条）
   setPreviewWidth(stored || width - SPLIT_TRIGGER - Math.max(MIN_CHAT, 380));

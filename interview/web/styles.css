@@ -334,10 +334,14 @@ main { height: calc(100vh - 72px); height: calc(100dvh - 72px); }
   nav::-webkit-scrollbar { display: none; }
   nav a { flex: 0 0 auto; padding: 7px 10px; font-size: 13px; white-space: nowrap; }
 
-  /* 对话优先占满，配置栏排在下面并可内部滚动 */
-  .workspace { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr) auto; }
-  .chat-panel { order: 1; }
-  .config-panel { order: 2; max-height: 44dvh; padding: 16px 14px; border-right: 0; border-top: 1px solid #ddd9cc; border-bottom: 0; }
+  /* 首屏只放对话：聊天区占满一屏，配置栏排在它下面，往下滑才出现 */
+  .workspace { display: block; height: 100%; overflow-y: auto; overscroll-behavior: contain; }
+  .chat-panel { height: calc(100dvh - 72px); min-height: 420px; }
+  .config-panel { max-height: none; padding: 18px 14px 28px; border-right: 0; border-top: 1px solid #ddd9cc; border-bottom: 0; }
+
+  /* 简历编辑器：工具条压紧，上下两栏各占一半，输入框不会被挤出屏幕 */
+  .resume-editor .re-toolbar { margin-bottom: 8px; }
+  .si-path { font-size: 11px; }
 
   /* 页面留白收窄，双列表单改单列 */
   .page { padding: 22px 14px 40px; }
