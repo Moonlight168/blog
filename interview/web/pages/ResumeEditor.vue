@@ -313,6 +313,14 @@ const containerWidth = ref(0);
 /** 第一栏（预览）的宽度，px 字符串 */
 const previewSize = ref(`${MIN_PREVIEW}px`);
 const dragging = ref(false);
+/** 手机上左右分栏放不下，改成上下分栏（预览在上、对话在下） */
+const narrow = ref(false);
+let narrowQuery: MediaQueryList | undefined;
+const syncNarrow = () => { narrow.value = narrowQuery?.matches ?? false; };
+const splitDirection = computed(() => (narrow.value ? "vertical" : "horizontal"));
+const splitSize = computed(() => (narrow.value ? `${Math.round(window.innerHeight * 0.45)}px` : previewSize.value));
+const splitMin = computed(() => (narrow.value ? "200px" : `${MIN_PREVIEW}px`));
+const splitMax = computed(() => (narrow.value ? `${Math.round(window.innerHeight * 0.7)}px` : `${maxPreview.value}px`));
 
 const maxPreview = computed(() => Math.max(MIN_PREVIEW, containerWidth.value - SPLIT_TRIGGER - MIN_CHAT));
 function clampPreview(px: number) {
@@ -331,6 +339,7 @@ function syncContainer() {
   setPreviewWidth(stored || width - SPLIT_TRIGGER - Math.max(MIN_CHAT, 380));
 }
 function onSizeChange(size: string | number) {
+  if (narrow.value) return;
   previewSize.value = typeof size === "number" ? `${clampPreview(size * containerWidth.value)}px` : size;
 }
 function onDragEnd() {
@@ -340,11 +349,17 @@ function onDragEnd() {
 
 let observer: ResizeObserver | undefined;
 onMounted(() => {
+  narrowQuery = window.matchMedia("(max-width: 850px)");
+  syncNarrow();
+  narrowQuery.addEventListener("change", syncNarrow);
   syncContainer();
   observer = new ResizeObserver(syncContainer);
   if (bodyEl.value) observer.observe(bodyEl.value);
 });
-onBeforeUnmount(() => observer?.disconnect());
+onBeforeUnmount(() => {
+  observer?.disconnect();
+  narrowQuery?.removeEventListener("change", syncNarrow);
+});
 
 onMounted(async () => {
   await load(localStorage.getItem(FILE_KEY) ?? "");
@@ -390,11 +405,11 @@ onMounted(async () => {
 
     <div ref="bodyEl" class="re-body">
       <n-split
-        direction="horizontal"
-        :size="previewSize"
-        :min="`${MIN_PREVIEW}px`"
-        :max="`${maxPreview}px`"
-        :resize-trigger-size="SPLIT_TRIGGER"
+        :direction="splitDirection"
+        :size="splitSize"
+        :min="splitMin"
+        :max="splitMax"
+        :resize-trigger-size="narrow ? 0 : SPLIT_TRIGGER"
         :theme-overrides="SPLIT_THEME"
         pane1-class="re-pane-slot"
         pane2-class="re-pane-slot"

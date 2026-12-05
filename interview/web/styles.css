@@ -322,3 +322,48 @@ main { height: calc(100vh - 72px); height: calc(100dvh - 72px); }
 .si-chat-live { color: #8a938f; }
 .si-chat-live .si-chat-who { animation: si-live-pulse 1.2s ease-in-out infinite; }
 @keyframes si-live-pulse { 0%, 100% { opacity: .45; } 50% { opacity: 1; } }
+
+/* ---- 手机端（<=850px）：顶栏导航横向滑动，尽量不出现整页横向滚动 ---- */
+@media (max-width: 850px) {
+  .topbar { gap: 10px; padding: 0 12px; }
+  .brand { flex: none; }
+  .brand strong { font-size: 15px; }
+  /* 六个导航项放不下一行：品牌固定，导航自己横向滚，避免把 body 撑宽 */
+  nav { flex: 1; min-width: 0; justify-content: flex-end; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+  nav::-webkit-scrollbar { display: none; }
+  nav a { padding: 7px 10px; font-size: 13px; white-space: nowrap; }
+
+  /* 页面留白收窄，双列表单改单列 */
+  .page { padding: 22px 14px 40px; }
+  .config-panel h1, .page h1 { font-size: 23px; }
+  .page-sub { flex-wrap: wrap; gap: 10px; }
+  .two-cols { grid-template-columns: 1fr; }
+
+  /* 列表与详情 */
+  .history-grid { grid-template-columns: 1fr; gap: 12px; }
+  .history-card { padding: 16px; }
+  .detail-hero { flex-direction: column; align-items: flex-start; gap: 14px; padding: 20px 18px; }
+  .detail-hero h1 { font-size: 22px; }
+  .hero-actions { width: 100%; flex-direction: row; align-items: center; justify-content: space-between; }
+  .attempt-card { padding: 18px; gap: 10px; }
+  .review-summary { padding: 16px; }
+  .review-bar { margin: 12px 0 18px; }
+  .retrieval-actions { flex-wrap: wrap; }
+  .fused-list li { padding: 12px; }
+
+  /* 聊天区 */
+  .messages { padding: 18px 14px; }
+  .message { margin-bottom: 16px; }
+  .bubble { max-width: 86%; padding: 12px 14px; font-size: 14px; }
+  .composer { padding: 12px 14px 16px; }
+
+  .si-toolbar, .re-toolbar { gap: 8px; }
+}
+
+/* 更窄的机型：品牌只留图标和主标题 */
+@media (max-width: 520px) {
+  .brand { gap: 8px; }
+  .brand-mark { width: 30px; height: 30px; font-size: 18px; }
+  .brand strong { font-size: 14px; }
+  nav a { padding: 6px 8px; font-size: 12px; }
+}
