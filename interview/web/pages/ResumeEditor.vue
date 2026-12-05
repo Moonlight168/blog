@@ -21,6 +21,8 @@ const rendering = ref(false);
 const people = ref<Person[]>([]);
 const person = ref("");
 const exportDir = ref("");
+/** 服务器没有图形界面时，隐藏「浏览」，直接手填路径 */
+const pathPickerEnabled = ref(true);
 
 /** 生成 PDF 期间显示骨架，避免白屏 */
 const pdfUrl = ref("");
@@ -77,9 +79,11 @@ async function load(wanted = "") {
     const data = await api<{
       people: Person[]; file: string; name: string; path: string;
       html: string; mtime: number | null; exportDir: string; browser: string; uncommitted: boolean;
+      pathPickerEnabled?: boolean;
     }>(`${API.document("resume")}${wanted ? `?file=${encodeURIComponent(wanted)}` : ""}`);
     people.value = data.people;
     exportDir.value = data.exportDir;
+    pathPickerEnabled.value = data.pathPickerEnabled !== false;
     person.value = people.value.find((item) => item.resumes.some((r) => r.file === data.file))?.id ?? people.value[0]?.id ?? "";
     localStorage.setItem(FILE_KEY, data.file);
     editing.value = false;
@@ -492,7 +496,7 @@ onMounted(async () => {
             @blur="saveExportDir"
             @keydown.enter.prevent="saveExportDir"
           />
-          <n-button :disabled="savingDir" @click="pickExportDir">浏览</n-button>
+          <n-button v-if="pathPickerEnabled" :disabled="savingDir" @click="pickExportDir">浏览</n-button>
         </div>
         <p class="re-export-note">改完回车即生效，会记住（同名文件<strong>直接覆盖</strong>）</p>
         <label class="re-export-label">文件名</label>

@@ -164,6 +164,7 @@ function readFlow(kind: DocumentKind, query: URLSearchParams): unknown {
         people, file: "", name: "", path: "", html: "", mtime: null,
         versioned: false, uncommitted: false,
         exportDir: config.resumeExportDir, browser: findBrowser(config.browserPath),
+        pathPickerEnabled: process.platform === "win32",
       };
     }
     if (!resolver.resolve(config.resumeDir, pick)) throw new HttpError(404, `没有这份简历：${pick}`);
@@ -173,6 +174,7 @@ function readFlow(kind: DocumentKind, query: URLSearchParams): unknown {
       html: current.content, mtime: current.mtime, versioned: Boolean(current.repo),
       uncommitted: current.uncommitted,
       exportDir: config.resumeExportDir, browser: findBrowser(config.browserPath),
+      pathPickerEnabled: process.platform === "win32",
     };
   }
 

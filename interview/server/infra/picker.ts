@@ -121,6 +121,10 @@ function fileScript(start: string, filter: string): string {
 export function pickPath({ kind = "folder", start = "", filter = "" }: {
   kind?: string; start?: string; filter?: string;
 } = {}) {
+  // 原生对话框依赖 Windows 的 powershell 与 user32；服务器上没有图形界面，直接给出可执行的提示
+  if (process.platform !== "win32") {
+    return Promise.reject(new Error("当前服务器没有图形界面，请直接填写绝对路径后点「应用」"));
+  }
   const script = kind === "file" ? fileScript(start, filter) : folderScript(start);
   return new Promise((resolve, reject) => {
     execFile(

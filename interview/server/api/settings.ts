@@ -24,6 +24,8 @@ export default [
         docsBaseUrl: config.docsBaseUrl,
         asrEnabled: asrEnabled(config.asr),
         asrModel: config.asr.model || null,
+        // 原生目录选择框只有 Windows 本地运行时可用，服务器上由前端改成手填路径
+        pathPickerEnabled: process.platform === "win32",
       };
     },
   },

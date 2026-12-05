@@ -85,6 +85,8 @@ export async function renderPdf({ browser, htmlPath, outPath }: { browser: strin
   const stderr = await new Promise<string>((resolve, reject) => {
     execFile(bin, [
       "--headless=new", "--disable-gpu", "--no-pdf-header-footer",
+      // 容器内以 root 运行，Chromium 必须显式关沙箱；/dev/shm 默认只有 64MB，关掉共享内存更稳
+      "--no-sandbox", "--disable-dev-shm-usage",
       `--print-to-pdf=${outPath}`, pathToFileURL(htmlPath).href,
     ], { timeout: 60_000, windowsHide: true }, (error, _stdout, stderr) => {
       if (error) {
