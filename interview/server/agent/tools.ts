@@ -36,7 +36,7 @@ export function buildTools({ onSubmitEvaluation }: BuildToolsOptions): AgentHarn
     description: "当候选人是在回答当前题目时调用。不会、不知道、未接触过也属于回答。不调用本工具即视为追问。",
     parameters: Type.Object({
       score: Type.Number({ minimum: 0, maximum: 100, description: "按 prompts/interviewer.md 的评分标准给 0-100" }),
-      comment: Type.String({ minLength: 1, maxLength: 2_000, description: "客观指出亮点、缺口与更好的表达" }),
+      comment: Type.String({ minLength: 1, maxLength: 2_000, description: "点评要短且有用：第一句给结论（答到什么程度、最关键的问题），随后最多 2 条具体改进，每条一句话；不重复题目、不复述原话、不重抄标准答案、不写空泛鼓励" }),
     }),
     execute: async (
       _toolCallId: string,

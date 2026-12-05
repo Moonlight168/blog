@@ -301,3 +301,20 @@ public class AppConfig {
 - 面试考点不在实用性，在它在生命周期链上的位置和扩展点意义
 
 → [回答历史](/private/series/答题历史/框架/spring-答题记录.md#spring-aware-接口实际开发中还有用吗)
+
+## Spring Security 集成 JWT 之后，一次请求是怎么走到你的 JWT 过滤器并完成鉴权的？
+
+**锚点**：`过滤链里插 JWT 过滤器，解析完塞进 SecurityContext`
+
+1. **整体链路**：请求先进入 Security 的 FilterChainProxy
+   - 按顺序过一串过滤器，最后到授权过滤器比对权限
+2. **过滤器位置**：自定义 JWT 过滤器继承 OncePerRequestFilter
+   - 用 addFilterBefore 加在 UsernamePasswordAuthenticationFilter 之前
+3. **解析与落地**：从 Authorization 头取 token，验签拿到用户名和权限
+   - 封装成 Authentication 放进 SecurityContextHolder
+4. **授权判定**：授权阶段按配置的规则比对角色
+   - 没带 token 返回 401，带了但权限不够返回 403
+5. **无状态配置**：关掉 session 和 csrf，靠 token 维持身份
+   - 续期用短期 access token 加长期 refresh token 换新
+
+→ [回答历史](/private/series/答题历史/%E6%A1%86%E6%9E%B6/spring-%E7%AD%94%E9%A2%98%E8%AE%B0%E5%BD%95.md#spring-security-集成-jwt-之后-一次请求是怎么走到你的-jwt-过滤器并完成鉴权的)

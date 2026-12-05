@@ -219,3 +219,23 @@ JVM GC 从入门到进阶：[JVM GC 垃圾回收](/blogs/java/JVMGC入门到进�
    - 固定 `-Xms=-Xmx`、调整 `-XX:SurvivorRatio` 或换 G1，再用 jstat 验证。
 
 → [回答历史](/private/series/答题历史/Java/JVM-%E7%AD%94%E9%A2%98%E8%AE%B0%E5%BD%95.md#线上服务频繁-full-gc-你如何通过-jstat-和-jmap-定位并解决)
+
+## 线上服务 CPU 飙高或者抛 OOM 时你会怎么排查？JVM 的内存结构与 GC 触发条件是怎么支撑定位的？
+
+**锚点**：`先分 CPU 还是内存，再按线程栈、GC、堆转储三层定位`
+1. **内存分区**：线程私有的区有 PC、虚拟机栈、本地方法栈，共享的是堆和方法区
+   - 堆放对象实例，方法区放类元信息和常量
+   - 直接内存不在堆内，不受 -Xmx 约束
+2. **GC 触发条件**：Eden 满了触发 Minor GC，存活对象在 Survivor 间复制
+   - 存活对象年龄达标后晋升老年代
+   - 老年代占用超阈值或晋升失败，会触发 Full GC
+3. **CPU 飙高**：先 top 定位进程，再 top -Hp 定位线程
+   - 把线程号用 printf 转成十六进制，再对 jstack 找栈
+   - 先看 GC 日志，排除频繁 Full GC 在抢 CPU
+4. **OOM 定位**：先看异常是 heap space、Metaspace 还是 GC overhead
+   - 加上 -XX:+HeapDumpOnOutOfMemoryError，用 jmap 或 MAT 看支配树
+   - 用 jstat -gcutil 看各代占用、GC 次数和耗时
+5. **常见坑**：Full GC 后老年代不降还持续上涨，基本是内存泄漏
+   - 直接调大 -Xmx 会掩盖泄漏，dump 前先摘流量防二次 OOM
+
+→ [回答历史](/private/series/答题历史/Java/JVM-%E7%AD%94%E9%A2%98%E8%AE%B0%E5%BD%95.md#线上服务-cpu-飙高或者抛-oom-时你会怎么排查-jvm-的内存结构与-gc-触发条件是怎么支撑定位的)

@@ -4,7 +4,8 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { openDatabase, type Db } from "../../../server/db/index.ts";
+import { asRow, openDatabase, rowToSession, saveSession, type Db } from "../../../server/db/index.ts";
+import type { SessionRow } from "../../../shared/types.ts";
 import { makeSession } from "../../helpers/factories.ts";
 import { chapterFocuses, ensurePlan, focusPayload, planKey, resumeSlice, takeFocuses } from "../../../server/modules/interview/plan.ts";
 
@@ -32,6 +33,14 @@ test("计划键：换简历、换 JD、换章节都是另一条进度线", () =>
   const chapter = makeSession({ mode: "interview", resumePath: "a.html", chapterPath: "Java/多线程.md" });
   assert.notEqual(planKey(chapter), planKey({ ...chapter, chapterPath: "Java/JVM.md" }));
   assert.equal(planKey(chapter), planKey({ ...chapter }));
+});
+
+test("计划键：技能与项目两条进度线，简历深挖也不与具体岗位混用", () => {
+  const skill = { ...JD_SESSION, resumeFocus: "skill" as const };
+  const project = { ...JD_SESSION, resumeFocus: "project" as const };
+  assert.notEqual(planKey(skill), planKey(project));
+  const deepDive = { ...skill, jdPath: "" };
+  assert.notEqual(planKey(deepDive), planKey(skill));
 });
 
 test("章节模式的考点表来自题库标题，章节名排最前", () => {
@@ -84,6 +93,30 @@ test("ensurePlan 命中缓存就不再调模型", async () => {
   assert.equal(calls, 1, "同一份简历+JD 只解析一次");
   assert.equal(first.plan.length, 1);
   assert.equal(second.plan[0].label, "考点一");
+});
+
+test("技能与项目各自生成、各自推进，互不覆盖", async () => {
+  const db = makeDb();
+  let calls = 0;
+  const agent = { async outlineResume() { calls += 1; return { focuses: [{ label: `考点${calls}` }] }; } };
+  const questionIndex = { titles: () => [] };
+  const skill = await ensurePlan({ db, agent, questionIndex, session: { ...JD_SESSION, resumeFocus: "skill" } });
+  const project = await ensurePlan({ db, agent, questionIndex, session: { ...JD_SESSION, resumeFocus: "project" } });
+  assert.equal(calls, 2, "两个方向是两份计划");
+  assert.notEqual(skill.key, project.key);
+  assert.equal(skill.plan[0].label, "考点1");
+  assert.equal(project.plan[0].label, "考点2");
+});
+
+test("会话落库：resumeFocus 能存回来，老数据默认技能", () => {
+  const db = makeDb();
+  const project = makeSession({ id: "s-project", mode: "jd", resumeFocus: "project" });
+  saveSession(db, project);
+  assert.equal(rowToSession(asRow<SessionRow>(db.prepare("SELECT * FROM sessions WHERE id=?").get(project.id)))?.resumeFocus, "project");
+
+  const legacy = makeSession({ id: "s-legacy" });
+  saveSession(db, legacy);
+  assert.equal(rowToSession(asRow<SessionRow>(db.prepare("SELECT * FROM sessions WHERE id=?").get(legacy.id)))?.resumeFocus, "skill");
 });
 
 test("模型解析失败不抛错：退化成空计划，面试能继续", async () => {

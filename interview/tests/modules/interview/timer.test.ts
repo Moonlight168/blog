@@ -23,6 +23,12 @@ test("暂停期间已用与剩余都恒定", () => {
   assert.equal(remainingMs(paused, at(25)), 20 * 60_000);
 });
 
+test("durationMinutes 为 0 表示不限时：不计超时，剩余时长视为无限", () => {
+  const endless = session({ durationMinutes: 0 });
+  assert.equal(remainingMs(endless, at(999)), Number.POSITIVE_INFINITY);
+  assert.equal(expired(endless, at(999)), false);
+});
+
 test("暂停中的会话永不过期，即使墙钟早已超出时长", () => {
   const paused = session({ status: "paused", pausedAt: new Date(at(10)).toISOString() });
   assert.equal(expired(paused, at(999)), false);

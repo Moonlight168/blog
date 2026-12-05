@@ -158,3 +158,21 @@ order: 5
 - **`@ComponentScan`**：组件扫描
 
 → [回答历史](/private/series/答题历史/框架/springboot-答题记录.md#springbootapplication-包含哪几个注解)
+
+## Spring Boot 的自动装配是怎么生效的？自己写一个 Starter 要怎么做才能被别人引入即用？
+
+**锚点**：`@EnableAutoConfiguration 读 imports，条件注解按需装配`
+1. **入口注解**：@SpringBootApplication 内部合成了 @EnableAutoConfiguration
+   - 它同时带 @ComponentScan 和 @Configuration，三者分工不同
+2. **加载清单**：@EnableAutoConfiguration 用 @Import 引入 ImportSelector
+   - 选择器读 META-INF/spring 下的 AutoConfiguration.imports（2.7 之前是 spring.factories）
+3. **条件过滤**：每个自动配置类靠 @ConditionalOnClass
+   - @ConditionalOnProperty 等筛选
+   - @ConditionalOnMissingBean 保证用户自己定义的 Bean 优先，自动配置只是兜底默认值
+4. **Starter 结构**：一个空 jar 只负责引依赖，
+   - 另一个 autoconfigure 模块写 XXXAutoConfiguration
+   - 配置项用 @ConfigurationProperties 绑定，再把全类名登记到 imports 文件里
+5. **典型坑**：自定义 Bean 没生效，先看条件注解和包扫描路径
+   - 自动配置类不该被组件扫描到，只能通过 imports 文件注册
+
+→ [回答历史](/private/series/答题历史/%E6%A1%86%E6%9E%B6/springboot-%E7%AD%94%E9%A2%98%E8%AE%B0%E5%BD%95.md#spring-boot-的自动装配是怎么生效的-自己写一个-starter-要怎么做才能被别人引入即用)

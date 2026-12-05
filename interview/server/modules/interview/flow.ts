@@ -16,9 +16,21 @@ function fallbackSummary(attempts: Array<{ title: string; score: number; comment
 export interface TurnResult {
   session: Session;
   messages: Message[];
+  /** 追问时记录用的整理后问句；回答仍保留原话 */
+  userText?: string;
   /** 归档写了盘还没提交；这一轮落库成功后才 commit，失败就 rollback */
   commitArchive?: () => void;
   rollbackArchive?: () => Promise<void>;
+}
+
+/** 追问原话往往很零散，记录前整理成完整问句；失败就退回原话，不能影响答疑 */
+async function followupTextForRecord(agent: any, question: string, input: string): Promise<string> {
+  if (typeof agent?.normalizeFollowup !== "function") return input;
+  try {
+    return (await agent.normalizeFollowup({ question, input })) || input;
+  } catch {
+    return input;
+  }
 }
 
 export async function handleInterviewMessage({ session, text, piAgent, agent, archive, listAttempts, onEvent, signal }: any): Promise<TurnResult> {
@@ -28,10 +40,19 @@ export async function handleInterviewMessage({ session, text, piAgent, agent, ar
   if (NEXT_RE.test(input)) return advanceInterview({ session, ending: false, agent, listAttempts });
   if (END_RE.test(input)) return advanceInterview({ session, ending: true, agent, listAttempts });
 
-  const decision = await piAgent.run({ session, text: input, onEvent, signal });
+  // 追问回答先攒着：等原话整理完、用户气泡更新后再吐出来，避免答案先于问题出现
+  const pendingDrafts: any[] = [];
+  const collectDraft = (event: any) => {
+    if (event?.type === EVENT.draft) { pendingDrafts.push(event); return; }
+    onEvent?.(event);
+  };
+  const decision = await piAgent.run({ session, text: input, onEvent: collectDraft, signal });
   signal?.throwIfAborted();
   if (decision.action === "followup") {
-    return { session, messages: [{ role: "assistant", kind: "followup", content: decision.reply }] };
+    const userText = await followupTextForRecord(agent, session.currentQuestion?.title ?? "", input);
+    onEvent?.({ type: EVENT.user, content: userText });
+    pendingDrafts.forEach((event) => onEvent?.(event));
+    return { session, userText, messages: [{ role: "assistant", kind: "followup", content: decision.reply }] };
   }
   const evaluation = decision.evaluation;
   onEvent?.({ type: EVENT.evaluation, evaluation });
@@ -62,11 +83,39 @@ export async function handleInterviewMessage({ session, text, piAgent, agent, ar
     rollbackArchive: archived?.rollback,
     messages: [
       { role: "assistant" as const, kind: "evaluation", content: evaluation.comment, evaluation },
-      ...(archived?.notice ? [{ role: "assistant" as const, kind: "notice", content: `${archived.notice}。这次回答已记录，可在「复习」里看到。` }] : []),
+      ...(archived?.notice ? [{ role: "assistant" as const, kind: "notice", content: `${archived.notice}。这次回答已记录，可在「复习」里看到；稍后可在本场「历史」详情页点「再次归档」补录进知识库。` }] : []),
       { role: "assistant", kind: "answer", content: session.currentQuestion?.standardAnswer || "（这道题暂无标准答案）" },
       ...summaryMessages,
     ] as Message[],
   };
+}
+
+/** 面试结束后只答疑：不出题、不评分、不归档 */
+export async function handleInterviewFollowup({ session, text, piAgent, agent, onEvent, signal }: any): Promise<TurnResult> {
+  const input = String(text ?? "").trim();
+  if (!input) throw new Error("消息不能为空");
+  // 结束后打字「下一题」「结束」也不能出题，直接说明，别让模型自由发挥
+  if (NEXT_RE.test(input) || END_RE.test(input)) {
+    return {
+      session,
+      messages: [{ role: "assistant" as const, kind: "followup", content: "本场面试已经结束了，不能再出题。想继续练习请新建一场面试，这里可以继续问之前题目的问题。" }],
+    };
+  }
+  // 结束后只答疑，同样等原话整理完再显示回答
+  const pendingDrafts: any[] = [];
+  const collectDraft = (event: any) => {
+    if (event?.type === EVENT.draft) { pendingDrafts.push(event); return; }
+    onEvent?.(event);
+  };
+  const decision = await piAgent.run({ session, text: input, onEvent: collectDraft, signal, followupOnly: true });
+  signal?.throwIfAborted();
+  const reply = decision.action === "followup" && decision.reply
+    ? decision.reply
+    : "面试已经结束了，这里只回答问题。想继续练习可以新建一场面试。";
+  const userText = await followupTextForRecord(agent, session.currentQuestion?.title ?? "", input);
+  onEvent?.({ type: EVENT.user, content: userText });
+  pendingDrafts.forEach((event) => onEvent?.(event));
+  return { session, userText, messages: [{ role: "assistant" as const, kind: "followup", content: reply }] };
 }
 
 export async function advanceInterview({ session, ending, agent, listAttempts }: any): Promise<TurnResult> {

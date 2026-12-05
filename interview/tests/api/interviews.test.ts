@@ -15,7 +15,7 @@ test("HTTP 暂停后继续恢复 active，并扣除暂停时间", async (t) => {
   DatabaseSync.statement = (sql) => {
     if (sql.startsWith("SELECT * FROM sessions")) return { get: () => row };
     if (sql.startsWith("INSERT INTO sessions")) return { run: (...args) => {
-      row = { ...row, status: args[6], paused_at: args[17], paused_ms: args[18] };
+      row = { ...row, status: args[6], paused_at: args[18], paused_ms: args[19] };
     } };
     if (sql.includes("FROM messages")) return { all: () => [] };
     throw new Error(`未预期的查询：${sql}`);
@@ -42,6 +42,7 @@ test("未入库作答只保留目标章节，不生成虚假的知识库链接",
     if (sql.includes("FROM attempts")) return { all: () => [{
       id: 1, questionTitle: "什么是状态机？", questionId: "", sourcePath: "Java/状态机.md",
       rawAnswer: "我的回答", evaluation: JSON.stringify({ score: 60, comment: "继续练习" }),
+      standardAnswer: "**锚点**：`状态定边界`",
     }] };
     if (sql.includes("FROM questions")) return { get: () => undefined };
     if (sql.includes("FROM messages")) return { all: () => [] };
@@ -51,10 +52,64 @@ test("未入库作答只保留目标章节，不生成虚假的知识库链接",
   const response = await fetch(base + API.interviewReport("report-test"));
   assert.equal(response.status, 200);
   const report = await response.json() as {
-    attempts: Array<{ sourcePath: string; knowledgeUrl: string | null }>;
+    attempts: Array<{ sourcePath: string; knowledgeUrl: string | null; standardAnswer: string }>;
     archivedCount: number;
   };
   assert.equal(report.attempts[0].sourcePath, "Java/状态机.md");
   assert.equal(report.attempts[0].knowledgeUrl, null);
+  assert.equal(report.attempts[0].standardAnswer, "**锚点**：`状态定边界`", "历史详情要能拿到标准答案");
   assert.equal(report.archivedCount, 0);
+});
+
+test("追问挂在对应的题目下，但不计入评分与归档", async (t) => {
+  DatabaseSync.statement = (sql) => {
+    if (sql.startsWith("SELECT * FROM sessions")) return { get: () => ({ id: "followup-test", status: "completed" }) };
+    if (sql.includes("FROM attempts")) return { all: () => [{
+      id: 1, questionTitle: "什么是幂等？", questionId: "", sourcePath: "Java/状态机.md",
+      rawAnswer: "同一段逻辑重复执行结果一致", evaluation: JSON.stringify({ score: 80, comment: "方向对" }),
+      standardAnswer: "**锚点**：`重复执行结果不变`", createdAt: "2026-01-01T00:00:03.000Z",
+    }] };
+    if (sql.includes("FROM questions")) return { get: () => undefined };
+    if (sql.includes("FROM messages")) return { all: () => [
+      { id: 1, role: "assistant", kind: "question", content: "什么是幂等？", payload: null, createdAt: "2026-01-01T00:00:00.000Z" },
+      { id: 2, role: "user", kind: "text", content: "同一段逻辑重复执行结果一致", payload: null, createdAt: "2026-01-01T00:00:01.000Z" },
+      { id: 3, role: "assistant", kind: "evaluation", content: "方向对", payload: null, createdAt: "2026-01-01T00:00:02.000Z" },
+      { id: 4, role: "assistant", kind: "answer", content: "标准答案", payload: null, createdAt: "2026-01-01T00:00:03.000Z" },
+      { id: 5, role: "user", kind: "text", content: "幂等和可重复执行是一回事吗？", payload: null, createdAt: "2026-01-01T00:00:04.000Z" },
+      { id: 6, role: "assistant", kind: "followup", content: "两者是包含关系。", payload: null, createdAt: "2026-01-01T00:00:05.000Z" },
+    ] };
+    throw new Error(`未预期的查询：${sql}`);
+  };
+  const base = await serveRoutes(t, routes);
+  const response = await fetch(base + API.interviewReport("followup-test"));
+  assert.equal(response.status, 200);
+  const report = await response.json() as {
+    attempts: Array<{ followups: Array<{ question: string; answer: string; createdAt?: string }> }>;
+    averageScore: number | null; questionCount: number;
+  };
+  assert.deepEqual(report.attempts[0].followups, [{
+    question: "幂等和可重复执行是一回事吗？",
+    answer: "两者是包含关系。",
+    createdAt: "2026-01-01T00:00:05.000Z",
+  }]);
+  assert.equal(report.averageScore, 80);
+  assert.equal(report.questionCount, 1);
+});
+
+test("面试结束后不能再点下一题，接口直接拒绝", async (t) => {
+  DatabaseSync.statement = (sql) => {
+    if (sql.startsWith("SELECT * FROM sessions")) return { get: () => ({
+      id: "ended-test", status: "completed", started_at: new Date().toISOString(),
+      duration_minutes: 30, paused_ms: 0,
+    }) };
+    throw new Error(`未预期的查询：${sql}`);
+  };
+  const base = await serveRoutes(t, routes);
+  const response = await fetch(base + API.interviewMessages("ended-test"), {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ action: "next" }),
+  });
+  assert.equal(response.status, 409);
+  assert.match(await response.text(), /已结束/);
 });

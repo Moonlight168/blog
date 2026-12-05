@@ -23,8 +23,14 @@ export function elapsedMs(session: TimedSession, now = Date.now()): number {
   return Math.max(0, now - startedAt - pausedMs - (pausedAt ? now - pausedAt : 0));
 }
 
-/** 剩余时长（毫秒）。暂停期间同样恒定，所以前端显示的倒计时会冻住。 */
+/** 是否不限时（durationMinutes 为 0 表示不限时） */
+export function unlimited(session: TimedSession): boolean {
+  return !(session.durationMinutes > 0);
+}
+
+/** 剩余时长（毫秒）。暂停期间同样恒定，所以前端显示的倒计时会冻住；不限时返回 Infinity。 */
 export function remainingMs(session: TimedSession, now = Date.now()): number {
+  if (unlimited(session)) return Number.POSITIVE_INFINITY;
   return Math.max(0, session.durationMinutes * 60_000 - elapsedMs(session, now));
 }
 

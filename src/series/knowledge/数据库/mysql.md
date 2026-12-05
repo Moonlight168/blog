@@ -329,3 +329,19 @@ FROM employees;
 6. **两阶段提交**：redo log prepare → 写 binlog → redo log commit，保证两份日志一致，崩溃后能判断回滚还是提交
 
 → [回答历史](/private/series/答题历史/数据库/mysql-答题记录.md#redo-log-和-binlog-有什么区别)
+
+## 你在履保配置升级里写的可重复执行的增量 SQL，具体靠什么保证重复跑不报错？上线后要回滚，备份 SQL 又怎么配合？
+
+**锚点**：`先备份、再幂等、能回滚`
+1. **先做备份**：改表前先整表快照。
+   - `CREATE TABLE protocol_elem_bak_0601 AS SELECT * FROM protocol_elem`，手动跑一次，不进增量脚本
+2. **加列先判断**：查 information_schema 确认不存在再 ALTER。
+   - 用存储过程判断 `COUNT(*)`，存在就跳过，避免 Duplicate column
+3. **数据变更要幂等**：按主键定位，不写全表覆盖。
+   - 用 `INSERT ... ON DUPLICATE KEY UPDATE`，UPDATE 必须带 WHERE
+4. **脚本按版本管理**：按版本拆脚本并记录版本表。
+   - 已执行过的版本直接跳过
+5. **回滚靠反向脚本**：按版本倒序写好，与增量脚本一起提交。
+   - 生产回滚用反向脚本加备份表回灌，字段先停用观察再 DROP COLUMN
+
+→ [回答历史](/private/series/答题历史/%E6%95%B0%E6%8D%AE%E5%BA%93/mysql-%E7%AD%94%E9%A2%98%E8%AE%B0%E5%BD%95.md#你在履保配置升级里写的可重复执行的增量-sql-具体靠什么保证重复跑不报错-上线后要回滚-备份-sql-又怎么配合)

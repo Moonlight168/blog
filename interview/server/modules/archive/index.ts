@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { buildQuestionBlock, slugify, splitLongBullets } from "./format.ts";
+import { buildQuestionBlock, dropSubBullets, slugify, splitLongBullets } from "./format.ts";
 import { normalizeTitle } from "../question/text.ts";
 import type { Db } from "../../db/index.ts";
 import type { Evaluation, Session } from "../../../shared/types.ts";
@@ -152,7 +152,12 @@ async function resolveOpenTarget({ question, knowledgeRoot, agent, seriesScope =
   // 新建之前先让它在已有章节里挑一次，避免知识库被近义章节越切越碎。
   const candidates = scoped ?? (bySeries.get(series) ?? []);
   if (candidates.length) {
-    const picked = await agent.matchChapter({ topic, series, chapters: candidates.map((chapter) => chapter.name) });
+    let picked = "";
+    try {
+      picked = await agent.matchChapter({ topic, series, chapters: candidates.map((chapter) => chapter.name) });
+    } catch (error) {
+      console.warn(`章节匹配失败，按新章节处理：${(error as Error).message}`);
+    }
     const hit = candidates.find((chapter) => chapter.name === picked);
     if (hit) return hit.path;
   }
@@ -199,30 +204,50 @@ async function writeQuestionBlock({ agent, knowledgeRoot, privateHistoryRoot, so
   const strip = (message = "") => message.replace(/^题目不符合《面试宝典文章格式规范》：/, "");
   let candidate = standardAnswer;
   let lastReason = "";
-  // 模型常把命令、英文标识符堆在一级主句里导致超标。归档时模型就在手边，让它按规范重写，
-  // 最多两次；报错里带着「第几条、超多少」，它才知道该改哪句。
-  for (let attempt = 0; attempt < 2; attempt += 1) {
+  let ok = false;
+  const tryAppend = (answer: string): boolean => {
     try {
-      append(candidate);
-      return { ok: true, historyUrl };
+      append(answer);
+      return true;
     } catch (error) {
-      lastReason = (error as Error).message;
-      try {
-        candidate = await agent.reformatAnswer({ question: { title, standardAnswer }, errors: [strip((error as Error).message)], prose });
-      } catch (rewriteError) {
-        lastReason = (rewriteError as Error).message;
-        break;
-      }
+      // 始终保留最近一次**真实校验**的错误；重写环节自身的报错不覆盖它，
+      // 否则缺锚点这类结构性问题会被「主句超长」之类的重写失败信息顶掉
+      lastReason = strip((error as Error).message);
+      return false;
+    }
+  };
+  // 按错误类型选确定性修复：超行删二级补充（拆句只会更多行，救不了超行），主句超长拆二级。
+  // 修不动（无二级行可删等）原样返回。
+  const repair = (reason: string, answer: string): string => {
+    if (reason.includes("不得超过 15 行")) return dropSubBullets(answer);
+    if (reason.includes("主句不得超过")) return splitLongBullets(answer);
+    return answer;
+  };
+  // 模型常把命令、英文标识符堆在一级主句里导致超标。归档时模型就在手边，重写优先——
+  // 它产出的内容比机械拆句好；最多两轮，报错里带着「第几条、超多少」，它才知道该改哪句。
+  for (let attempt = 0; !ok && attempt < 2; attempt += 1) {
+    if (attempt === 0) ok = tryAppend(candidate);
+    if (ok) break;
+    try {
+      candidate = await agent.reformatAnswer({ question: { title, standardAnswer }, errors: [lastReason], prose });
+    } catch {
+      // 重写不可用：lastReason 仍是原始校验错误，交给下面的确定性兜底
+      break;
+    }
+    ok = tryAppend(candidate);
+  }
+  // 模型也救不回来时按错误类型做确定性兜底，一条 bullet 的风格问题不该等于整个知识点丢失。
+  // 行为面没有分点，拆不了，直接报错。
+  if (!ok && !prose) {
+    const repaired = repair(lastReason, candidate);
+    if (repaired !== candidate) ok = tryAppend(repaired);
+    // 拆完主句可能又把行数顶超了，再修一轮
+    if (!ok) {
+      const again = repair(lastReason, repaired);
+      if (again !== repaired) ok = tryAppend(again);
     }
   }
-  // 模型也救不回来时走确定性兜底：自动把超长主句拆成二级补充。
-  // 一条 bullet 的风格问题不该等于整个知识点丢失。行为面没有分点，拆不了，直接报错。
-  try {
-    append(prose ? candidate : splitLongBullets(candidate));
-    return { ok: true, historyUrl };
-  } catch (fallbackError) {
-    return { ok: false, reason: strip((fallbackError as Error).message) || strip(lastReason) };
-  }
+  return ok ? { ok: true, historyUrl } : { ok: false, reason: lastReason };
 }
 
 /** 补录：把归档时被跳过的一道题重新写进知识库（详情页的「再次归档」用）。 */
@@ -239,6 +264,16 @@ export async function refileQuestion({ agent, questionIndex, knowledgeRoot, priv
   return written;
 }
 
+/** 判重只是优化，不能因为一次 JSON 失败把候选人的作答整轮丢掉 */
+async function judgeDuplicateSafe(agent: ArchiveAgent, title: string, candidates: unknown[]) {
+  try {
+    return await agent.judgeDuplicate({ title, candidates });
+  } catch (error) {
+    console.warn(`判重失败，按新题处理：${(error as Error).message}`);
+    return { kind: "new" as const };
+  }
+}
+
 export function createArchive({ questionIndex, agent, knowledgeRoot, privateHistoryRoot, db }: {
   questionIndex: ArchiveIndex; agent: ArchiveAgent; knowledgeRoot: string;
   privateHistoryRoot: string; db: Db;
@@ -253,7 +288,7 @@ export function createArchive({ questionIndex, agent, knowledgeRoot, privateHist
     if (db.prepare("SELECT 1 FROM attempts WHERE attempt_key=?").get(attemptKey)) return;
     const candidates = await questionIndex.candidates(question.title, 5);
     const exact = candidates.find((candidate) => candidate.normalized_title === normalizeTitle(question.title));
-    const decision = exact ? { kind: "existing", questionId: exact.id } : await agent.judgeDuplicate({ title: question.title, candidates });
+    const decision = exact ? { kind: "existing", questionId: exact.id } : await judgeDuplicateSafe(agent, question.title, candidates);
     const decisionId = decision.kind === "existing" ? String(decision.questionId ?? "") : "";
     if (decision.kind === "existing" && !candidates.some((candidate) => candidate.id === decisionId)) {
       throw new Error(`模型判重返回了候选集之外的题目 ID：${decisionId || "(空)"}`);

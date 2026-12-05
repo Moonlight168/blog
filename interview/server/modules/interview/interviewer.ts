@@ -4,6 +4,9 @@ import { friendlyNetworkError, httpStatusHint } from "../../infra/network.ts";
 import type { ServiceConfig } from "../../infra/config/index.ts";
 import type { Focus, Session, SessionWithFocus, TopicSeries } from "../../../shared/types.ts";
 
+/** 目标岗位就选这个文件时，等同「简历深挖」：不注入 JD，只按简历出题 */
+const RESUME_DEEP_DIVE_NAME = "简历深挖";
+
 /**
  * 出题只需要「库里有哪些分类与章节」—— 按结构收窄，不要求整个题库索引。
  * 这样调用方（含测试）不必为了问一道题去建库、刷索引、配向量服务。
@@ -31,6 +34,26 @@ interface ChatPayload {
 const STABLE_TEMPERATURE = 0.35;
 const CREATIVE_TEMPERATURE = 0.85;
 
+/**
+ * 判重、章节匹配这类小 JSON 调用的输出预算。
+ * 不能抠到 64：推理型模型先把预算花在思考上，正文一行没写就到顶，content 为空——
+ * parseJson 报「模型未返回 JSON 对象」，且每次如此（重试也一样）。流式回答本身没问题，
+ * 于是表现为「回答结束后在归档这步必炸」。放宽的只是上限，模型写完 `}` 就停，实际用量不变。
+ */
+const SMALL_JSON_MAX_TOKENS = 512;
+
+/** 判重的候选列表更长，推理型模型容易把预算花在思考上，正文为空 */
+const DUPLICATE_MAX_TOKENS = 1_200;
+
+/**
+ * 候选人定位：应届生 / 初级工程师。
+ * 题目以校招和初级面试的常见问题为主，不为了显得专业去考源码、冷门 API 或复杂架构。
+ */
+const DIFFICULTY_GUIDE = `候选人定位是应届生或初级工程师，题目难度控制在「能通过大部分校招/初级工程师面试」的常见问题：`
+  + `优先考基础概念、典型用法、常见区别和常见坑；`
+  + `不考源码级实现、冷门 API、极端性能调优、复杂架构选型，也不要出需要多年实战经验才能答的题；`
+  + `题目要具体、能在一两分钟内答完，不要为了难而难。\n`;
+
 /** 只带已经问过的标题，提醒出题避免重复。 */
 function askedBlock(session: SessionWithFocus): string {
   const asked = (session.askedQuestions ?? []).filter(Boolean);
@@ -45,7 +68,7 @@ function focusBlock(next: Focus | undefined): string {
   return `本轮要考察的考点（第 ${next.index}/${next.total} 个${round}）：${next.label}\n`
     + (next.section ? `出自简历板块：${next.section}\n` : "")
     + (next.intent ? `考察意图：${next.intent}\n` : "")
-    + ((next.round ?? 1) > 1 ? `这个考点前面已经问过一轮，这次换一个更深的角度，不要再问同一个事实性问题。\n` : "")
+    + ((next.round ?? 1) > 1 ? `这个考点前面已经问过一轮，这次换一个常见的使用场景或对比角度，不要再问同一个事实性问题，也不要超出应届生/初级范围。\n` : "")
     + `只围绕这一个考点出题，不要跳到别的板块。\n`;
 }
 
@@ -61,6 +84,48 @@ function resumeBlock(session: SessionWithFocus): string {
   return session.resumeSnippet
     ? `简历相关段落：\n${session.resumeSnippet}\n`
     : `简历摘要：${session.resumeExcerpt}\n`;
+}
+
+/**
+ * 标准答案要像面试现场的口述稿，而不是知识笔记：
+ * 不同场景给不同骨架，并要求核心点少、句子完整、方便记忆。
+ */
+function answerSceneBlock(session: SessionWithFocus): string {
+  const readable = `可读性要求：一级要点尽量少，每条主句只讲一件事、尽量短；`
+    + `每条二级补充只写一个事实、命令或例子，尽量简短，不要用分号把多个概念挤在一行。\n`
+    + `反例（太挤）：1. **对象与 GC**：新对象先在 Eden 分配，Survivor 间复制，达到年龄阈值后晋升老年代\n`
+    + `正例（清楚）：1. **对象分配**：新对象先进入 Eden\n   - 存活对象在 Survivor 间复制，年龄达标后晋升老年代\n`;
+  if (session.mode === "jd" && session.resumeFocus !== "project") {
+    return `答案按面试现场口述来写：先给结论，再讲 2 到 3 个关键点（原理、区别），最后落到一个典型场景或坑；`
+      + `每个要点写成能直接说出口的完整短句，核心点不超过 3 个，方便记忆。\n` + readable;
+  }
+  if (session.mode === "jd") {
+    return `答案按“背景一句 → 我的做法 → 为什么这么选 → 结果”组织，像在面试里讲自己真做过的项目；`
+      + `每个要点写成能直接说出口的完整短句，核心点不超过 3 个，方便记忆。\n` + readable;
+  }
+  return `答案像候选人当场回答：先给结论，再展开 2 到 3 个关键点；`
+    + `每个要点写成能直接说出口的完整短句，方便记忆。\n` + readable;
+}
+
+/**
+ * 岗位定制下是否「简历深挖」：没选目标岗位，或选的文件本身就是「简历深挖」。
+ * 这两种情况都不该把 JD 内容塞进提示词，只看简历。
+ */
+export function isResumeDeepDive(session: SessionWithFocus): boolean {
+  if (session.mode !== "jd") return false;
+  const jdPath = String(session.jdPath ?? "").trim();
+  if (!jdPath) return true;
+  const baseName = jdPath.split(/[\\/]/u).pop() ?? "";
+  return baseName.replace(/\.[^.]+$/u, "") === RESUME_DEEP_DIVE_NAME;
+}
+
+/** 简历深挖的聚焦方向：技能看专业技能板块（出八股题），项目看实习/项目经历板块 */
+function resumeScopeBlock(session: SessionWithFocus): string {
+  if (session.mode !== "jd") return "";
+  if (session.resumeFocus === "project") {
+    return `本次只考察候选人简历里的「实习与项目经历」部分，其他板块不要问。\n`;
+  }
+  return `本次只考察候选人简历里的「专业技能」部分，出知识点/原理题（八股文），不要问具体项目经历或业务场景。\n`;
 }
 
 /**
@@ -226,6 +291,11 @@ export class InterviewAgent {
     if (session.mode === "hr") return this.#generateHrQuestion({ session });
     // 岗位定制模式没有指定章节，由模型判断这道题该归到哪个章节与分类
     const jdMode = session.mode === "jd";
+    // 简历深挖：目标岗位为空或就是「简历深挖」文件，不注入 JD，只按简历板块出题
+    const deepDive = isResumeDeepDive(session);
+    // 技能方向要出八股/原理题，不能滑回项目经历
+    const skillFocus = jdMode && session.resumeFocus !== "project";
+    const jdExcerpt = deepDive ? "" : session.jdExcerpt;
     // 「不指定章节」的两种：岗位定制（分类也归模型挑）和「全部」（分类由会话定、章节在本分类里挑）
     const openMode = jdMode || !String(session.chapterPath ?? "").trim();
     // 分类连同其下已有章节一起给它：只给分类名的时候，模型看不见「集合」「多线程」已经存在，
@@ -242,17 +312,28 @@ export class InterviewAgent {
     // （实测返回过「Agent 开发：langgraph」），那会新建出一个带前缀的章节文件。
     const scopedChapterNames = (catalog[0]?.chapters ?? []).map((chapter) => chapter.name).join("、");
 
-    const system = `你是严格的中文技术面试官。`
-      + (jdMode
-        ? `围绕目标岗位 JD 与候选人简历生成一道新的、真实面试口吻的问题——考察 JD 里强调、而简历中值得深挖的能力。`
-        : openMode
-          ? `围绕「${session.series}」这个方向**岗位上普遍要求的技能**，结合候选人简历生成一道新的、真实面试口吻的问题。`
-          : `围绕指定章节并结合简历生成一道新的、真实面试口吻的问题。`)
+    const system = `你是面向应届生和初级工程师的中文技术面试官。`
+      + (deepDive
+        ? (session.resumeFocus === "project"
+          ? `围绕候选人简历里的「实习与项目经历」深挖一道新的、真实面试口吻的问题——只看简历本身，不问与该板块无关的内容。`
+          : `围绕候选人简历「专业技能」里的一个知识点出一道八股/原理型问题——考这个技术点本身（原理、区别、使用场景、坑），不要问具体项目经历，也不要让答案依赖某个项目。`)
+        : jdMode
+          ? `围绕目标岗位 JD 与候选人简历生成一道新的、真实面试口吻的问题——考察 JD 里强调、而简历中值得深挖的能力。`
+          : openMode
+            ? `围绕「${session.series}」这个方向**岗位上普遍要求的技能**，结合候选人简历生成一道新的、真实面试口吻的问题。`
+            : `围绕指定章节并结合简历生成一道新的、真实面试口吻的问题。`)
+      + DIFFICULTY_GUIDE
       + `不编号、不加星标、一次只问一个核心任务。`
-      // 格式细节只保留在下方规则快照里一处，不再在正文重复一遍（原先两处都写，纯属重复注入）
-      + `标准答案严格按下方「当前会话规则快照」里的格式写，不要加开场白或额外说明。`
+      // 格式细节仍以规则快照为准；但只说「按快照写」模型照样写出 20 行的长答案（实测导致归档被跳过），
+      // 所以这里把几条最容易违反的数字约束直接钉死，省掉归档时的重写调用。
+      + `标准答案严格按下方「当前会话规则快照」里的格式写，不要加开场白或额外说明；硬性限制：`
+      + `技术题第一行固定为 **锚点**：\`一行口诀\`，随后 1–6 个“数字. **关键词**：主句”要点（主句 ≤30 字）+ 3 空格缩进的二级补充，含补充在内总计不超过 15 行；`
+      + `软素质题锚点之后写一段口语、不超过 4 行。`
+      + answerSceneBlock(session)
       // 不点明的话，标准答案会写成「如订单列表按状态分组」这种放之四海皆可的模板，背了也没用
-      + `标准答案用第一人称讲简历里真实做过的事（点名项目名、技术栈或具体业务场景），不要用“如订单列表…”这类占位示例；`
+      + (skillFocus
+        ? `标准答案讲清这个知识点本身的原理、区别与典型用法，不要绑定具体项目经历，也不要出现“我在项目里…”这类叙述；`
+        : `标准答案用第一人称讲简历里真实做过的事（点名项目名、技术栈或具体业务场景），不要用“如订单列表…”这类占位示例；`)
       // 只说「落到简历上」它会写成「对应简历那版…」——站在文档外面讲解，候选人当场没法这么说
       + `但不要出现“简历”“对应简历那版”这类旁白，也不要解释这道题在考什么，直接给当场能背出来的答案。`
       + (openMode
@@ -275,7 +356,8 @@ export class InterviewAgent {
                 : `本分类下还没有章节，这道题直接新建一个。\n`)
               + `只返回 JSON：{"title":"以？结尾的问题","prompt":"向候选人展示的问题","standardAnswer":"标准答案","topic":"章节名"}。`)
         : `只返回 JSON：{"title":"以？结尾的问题","prompt":"向候选人展示的问题","standardAnswer":"标准答案"}。`)
-      + `给了目标岗位 JD 时，优先考察 JD 里强调的能力，不要问与该岗位无关的方向。\n`
+      + (jdExcerpt ? `给了目标岗位 JD 时，优先考察 JD 里强调的能力，不要问与该岗位无关的方向。\n` : "")
+      + resumeScopeBlock(session)
       + `当前会话规则快照：\n${session.skillSnapshot}`;
     // 顺序是有意的：模式/简历/JD 在一次会话里都不变，放前面才能命中上下文缓存；
     // 每次都变的「已问过的题」追加在最末尾，只让尾巴变化。
@@ -285,8 +367,8 @@ export class InterviewAgent {
         ? `知识分类：${session.series}\n章节：不限（本分类下由你挑最贴切的一章）\n`
         : `知识分类：${session.series}\n章节：${session.chapterPath}\n`)
       + `面试模式：${session.mode}\n`
-      + (session.jdExcerpt && !(jdMode && session.nextFocus) ? `目标岗位 JD：\n${session.jdExcerpt}\n` : "")
-      // 以下三块每次都变，放在稳定前缀之后，尽量保住缓存命中
+      + (jdExcerpt && !(jdMode && session.nextFocus) ? `目标岗位 JD：\n${jdExcerpt}\n` : "")
+      // 以下内容每次都变，放在稳定前缀之后，尽量保住缓存命中
       + resumeBlock(session)
       + focusBlock(session.nextFocus)
       + askedBlock(session);
@@ -309,16 +391,24 @@ export class InterviewAgent {
    * 只要结构、不产标准答案，所以不注入格式规范快照——输入能省一半以上。
    */
   async outlineResume({ session }: { session: SessionWithFocus }): Promise<unknown> {
+    const deepDive = isResumeDeepDive(session);
+    const focus = session.resumeFocus === "project" ? "project" : "skill";
+    const sectionScope = focus === "project"
+      ? `只拆「实习经历」和「项目经历」两个板块，专业技能板块不要列。`
+      : `只拆「专业技能」板块，实习经历和项目经历不要列。`;
+    // 简历深挖不注入 JD；具体岗位也只在简历侧限定方向
+    const jdExcerpt = deepDive ? "" : session.jdExcerpt;
     return this.#json(
-      `你在帮面试官准备提问提纲。按简历本身的板块顺序（先专业技能、再实习经历、最后项目经历）拆出可考察的考点。`
-      + `每个实习/项目拆 2 到 3 个考点，要落到具体技术点或取舍上，不要写成“了解某技术”这类泛泛的话。\n`
+      `你在帮面试官准备提问提纲。${sectionScope}按简历本身的板块顺序拆出可考察的考点。`
+      + DIFFICULTY_GUIDE
+      + `每个考点要落到具体技术点或取舍上，不要写成“了解某技术”这类泛泛的话。\n`
       + `section 填简历里的板块名（如“专业技能”“实习经历”“项目经历”）；`
       + `anchor 填该考点所属段落开头的关键词（项目名或公司名，用来回查简历原文）；`
       + `intent 用一句话说明这道题想考什么。\n`
+      + (jdExcerpt ? `目标是下面这个岗位，JD 强调的能力对应的考点要适当靠前。\n` : "")
       + `只返回 JSON：{"focuses":[{"section":"板块名","anchor":"段落关键词","label":"考点名","intent":"考察意图"}]}，最多 18 条。`,
       `简历：\n${session.resumeExcerpt}\n`
-      + (session.jdExcerpt ? `目标岗位 JD：\n${session.jdExcerpt}\n` : "")
-      + `JD 里强调的能力，对应的考点要排进去并适当靠前。`,
+      + (jdExcerpt ? `目标岗位 JD：\n${jdExcerpt}\n` : ""),
       STABLE_TEMPERATURE,
       { operation: "outline", maxTokens: 1_500 },
     );
@@ -328,10 +418,12 @@ export class InterviewAgent {
     const openChapter = !session.chapterPath;
     const chapters = this.questionIndex.topics().find((item) => item.name === session.series)?.chapters.map((item) => item.name) ?? [];
     const result = await this.#json(
-      `你是中文技术笔试出题人。一次生成 ${count} 道彼此不同、难度递进的书面题。每题只考一个核心任务，不编号、不加星标。`
-      + `标准答案严格按下方「规则快照」里的格式写（第一行固定为 **锚点**：\`一行口诀\`，再编号要点 + 3 空格缩进的二级补充，≤15 行）。`
+      `你是中文技术笔试出题人。一次生成 ${count} 道彼此不同、难度平缓递进的书面题。每题只考一个核心任务，不编号、不加星标。`
+      + DIFFICULTY_GUIDE
+      + `标准答案严格按下方「规则快照」里的格式写（第一行固定为 **锚点**：\`一行口诀\`，再 1–6 个“数字. **关键词**：主句”要点、主句 ≤30 字，加 3 空格缩进的二级补充，总计 ≤15 行）。`
       + `标准答案用第一人称讲简历里真实做过的事（点名项目名、技术栈或具体业务场景），不要用“如订单列表…”这类占位示例；`
       + `不要出现“简历”“对应简历那版”这类旁白，直接给当场能背出来的答案。`
+      + `答案方便记忆：先给结论，再展开 2 到 3 个关键点，每个要点写成完整短句。`
       + `只返回 JSON：{"questions":[{"title":"以？结尾","prompt":"题目","standardAnswer":"标准答案"}]}。`
       + (openChapter ? `每题还必须返回非空字符串 topic，表示归档章节名（不含分类前缀或路径）。分类固定为 ${session.series}；已有章节：${chapters.join("、") || "无"}。优先复用已有章节，确无归属才命名新章，不要合并两章造一个新名字。` : "")
       + `给了目标岗位 JD 时，优先考察 JD 里强调的能力。\n`
@@ -384,6 +476,72 @@ export class InterviewAgent {
     return String(result.standardAnswer ?? "");
   }
 
+  /** 回填历史记录：把点评压成「结论 + 最多 2 条改进」，分数不变 */
+  async rewriteComment({ question, rawAnswer, standardAnswer, comment }: {
+    question: string; rawAnswer: string; standardAnswer: string; comment: string;
+  }): Promise<string> {
+    const result = await this.#json(
+      `把下面的面试点评改写成简短版本，只返回 JSON：{"comment":"..."}。\n`
+      + `要求：第一句给结论（答到什么程度、最关键的问题），随后最多 2 条具体改进，每条一句话；`
+      + `不重复题目、不复述候选人原话、不重抄标准答案、不写空泛鼓励；全文不超过 3 句。\n`
+      + `只压缩表达，不改变原点评的判断和分数。`,
+      `题目：${question}\n候选人回答：${rawAnswer}\n标准答案：${standardAnswer}\n原点评：${comment}`,
+      STABLE_TEMPERATURE,
+      { operation: "comment_rewrite", maxTokens: 1_500 },
+    );
+    return String(result.comment ?? "").trim() || comment;
+  }
+
+  /** 把一个零散的追问改写成完整、能独立看懂的问句，只用于记录 */
+  async normalizeFollowup({ question, input }: { question: string; input: string }): Promise<string> {
+    const result = await this.#json(
+      `把候选人的追问原话改写成一句完整、清楚的中文问题，只返回 JSON：{"question":"..."}。\n`
+      + `要求：保留原意和考察点，不补充事实，不改变问题焦点；直接问技术点，`
+      + `不要复述题目背景，不要用「针对这道…」「您提到的」这类铺垫；`
+      + `能脱离上下文独立看懂；有多个紧密相关的子问题时合并成一句，不要拆成多条；`
+      + `尽量简短，只输出问句。`,
+      `当前题目：${question || "（无）"}\n候选人追问原话：${input}`,
+      STABLE_TEMPERATURE,
+      { operation: "followup_normalize", maxTokens: 800 },
+    );
+    return String(result.question ?? "").trim() || input;
+  }
+
+  /** 回填历史追问：结论先行、1 到 3 句解释，不新增事实 */
+  async rewriteFollowup({ question, followupQuestion, answer }: {
+    question: string; followupQuestion: string; answer: string;
+  }): Promise<string> {
+    const result = await this.#json(
+      `把下面的面试追问回答改写成简短版本，只返回 JSON：{"reply":"..."}。\n`
+      + `要求：先给结论，再补 1 到 3 句关键解释，必要时举一个例子；`
+      + `不复述题目、不客套、不整段重抄标准答案、不写无用铺垫；只压缩表达，不新增事实。`,
+      `当前题目：${question}\n候选人追问：${followupQuestion}\n原回答：${answer}`,
+      STABLE_TEMPERATURE,
+      { operation: "followup_rewrite", maxTokens: 1_500 },
+    );
+    return String(result.reply ?? "").trim() || answer;
+  }
+
+  /** 回填历史标准答案：按当前会话场景重写成方便记忆的口述稿 */
+  async rewriteStandardAnswer({ session, title, prompt, standardAnswer }: {
+    session: Session; title: string; prompt: string; standardAnswer: string;
+  }): Promise<string> {
+    const shape = session.mode === "hr"
+      ? `第一行 **锚点**：\`一行口诀\`；之后写一段第一人称口语，2 到 ${MAX_PROSE_LINES} 行、不分点，直接回答。`
+      : `第一行 **锚点**：\`一行口诀\`；之后 1 到 6 个“数字. **关键词**：主句”要点（主句 ≤30 字）+ 3 空格缩进的二级补充，总计 ≤15 行。`;
+    const result = await this.#json(
+      `把下面这道题的标准答案改写成面试现场可以直接背出来的口述稿，只返回 JSON：{"standardAnswer":"..."}。\n`
+      + `格式固定：${shape}\n`
+      + answerSceneBlock(session)
+      + `只调整表达和分行：主句过长就拆到二级补充，一条补充只讲一件事；已经清楚的部分可以保持原样。`
+      + `不新增事实、不改变结论，不要出现“简历”这类旁白。`,
+      `题目：${title}\n题干：${prompt}\n原答案：\n${standardAnswer}`,
+      STABLE_TEMPERATURE,
+      { operation: "answer_memory", maxTokens: 9_000 },
+    );
+    return String(result.standardAnswer ?? "").trim() || standardAnswer;
+  }
+
   async matchChapter({ topic, series, chapters = [] }: {
     topic: string; series: string; chapters: string[];
   }): Promise<string> {
@@ -395,7 +553,7 @@ export class InterviewAgent {
       + `宁可归入一个覆盖面稍宽的已有章节，也不要新建近义章节——那会让同一个知识点散落在多个文件里。`,
       `新题自报的章节名：${topic}\n已有章节：${chapters.join("、")}`,
       STABLE_TEMPERATURE,
-      { operation: "chapter_match", maxTokens: 64 },
+      { operation: "chapter_match", maxTokens: SMALL_JSON_MAX_TOKENS },
     );
     const picked = String(result.chapter ?? "").trim();
     return chapters.includes(picked) ? picked : "";
@@ -407,7 +565,7 @@ export class InterviewAgent {
       "判断新题与候选题是否语义等价。只返回 JSON：{\"kind\":\"existing|new\",\"questionId\":\"匹配ID或空字符串\"}。只有考察目标实质相同才算 existing。",
       `新题：${title}\n候选：${JSON.stringify(candidates)}`,
       STABLE_TEMPERATURE,
-      { operation: "duplicate", maxTokens: 64 },
+      { operation: "duplicate", maxTokens: DUPLICATE_MAX_TOKENS },
     );
   }
 
@@ -420,19 +578,21 @@ export class InterviewAgent {
       .join("\n");
     const result = await this.#json(
       `生成中文面试总评，只返回 JSON：{"level":"...","weak":"...","next":"..."}。\n`
-      + `level：一句话概括整体水平，可带分数。\n`
-      + `weak：具体偏弱的知识点，用顿号分隔；没有明显弱项就写“暂未暴露明显短板”。\n`
-      + `next：1 到 3 条具体可执行的练习建议，用分号分隔。\n`
-      + `不要泛泛鼓励（“表现不错继续加油”这类等于没说）。`
-      + `逐题记录里的「得分 N/100」就是该题实际得分，引用时必须原样照抄，不要换算、也不要推测它“应该”得几分。`
-      + `只依据给出的点评判断候选人会什么、不会什么，不要根据题目本身臆测他答过什么。`
-      + `给了目标岗位 JD 时，「下一场重点」要落到该岗位最看重、而候选人目前最弱的那块。`
-      + `不要自己写场均分或总分，那一行由系统统一给出。`,
+      + `读者是刚面完的候选人本人，目标是让他一眼看懂、知道下一步练什么；整体尽量简短、方便记忆。\n`
+      + `level：不超过 20 字，只写档位加一句定性（如“合格偏下：知识面够，深度不足”）；不要分数，不要鼓励。\n`
+      + `weak：最多 3 个知识点，只用顿号分隔，每个不超过 12 字；只写知识点名，不解释原因、不举例；没有明显弱项就写“暂未暴露明显短板”。\n`
+      + `next：最多 3 条，用分号分隔；每条不超过 20 字，动词开头（如“补 JVM 内存模型”“对比 Redis 两种持久化”）。\n`
+      + `只归纳共性问题，不要逐题复述点评，也不要照抄题目；不写开场白、总结句和鼓励语。\n`
+      + `逐题记录里的「得分 N/100」就是该题实际得分，引用时必须原样照抄，不要换算、也不要推测它“应该”得几分。\n`
+      + `只依据给出的点评判断候选人会什么、不会什么，不要根据题目本身臆测他答过什么。\n`
+      + `给了目标岗位 JD 时，「下一场重点」要落到该岗位最看重、而候选人目前最弱的那块。\n`
+      + `不要自己写场均分或总分，那一行由系统统一给出。\n`
+      + `示例：{"level":"合格偏下：知识面够，深度不足","weak":"JVM 调优、Redis 持久化、并发容器","next":"补 JVM 内存模型；对比 Redis 两种持久化；重答线程池参数题"}`,
       `主题：${session.series}/${session.chapterPath}\n已点评 ${session.completedCount ?? 0} 次\n`
       + (session.jdExcerpt ? `目标岗位 JD 摘要：\n${session.jdExcerpt.slice(0, 2_000)}\n` : "")
       + `逐题记录：\n${scored || "（本场没有点评记录）"}`,
       STABLE_TEMPERATURE,
-      { operation: "summary", maxTokens: 800 },
+      { operation: "summary", maxTokens: 600 },
     );
     // 场均分由服务端算，不让模型碰数字——否则它会自己编
     const average = attempts.length

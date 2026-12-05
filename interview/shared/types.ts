@@ -10,6 +10,9 @@ export interface Chapter {
   path: string;
 }
 
+/** 岗位定制下简历侧的聚焦方向：技能或项目 */
+export type ResumeFocus = "skill" | "project";
+
 export interface TopicSeries {
   name: string;
   chapters: Chapter[];
@@ -52,9 +55,11 @@ export interface Session {
   completedCount?: number;
   skillSnapshot?: string;
   resumeExcerpt?: string;
-  /** 目标 JD 的路径；没选则为空串 */
+  /** 目标 JD 的路径；没选则为空串（岗位定制下也允许为空，等价于简历深挖） */
   jdPath?: string;
   jdExcerpt?: string;
+  /** 岗位定制下简历侧的聚焦方向：技能 / 项目，默认技能 */
+  resumeFocus?: ResumeFocus;
   paperQuestions?: unknown[];
   paperIndex?: number;
   /** 本次暂停的开始时间；为空表示未暂停 */
@@ -122,6 +127,7 @@ export interface SessionRow {
   resume_excerpt: string;
   jd_path: string;
   jd_excerpt: string;
+  resume_focus: string;
   paper_questions: string;
   paper_index: number;
   paused_at: string | null;

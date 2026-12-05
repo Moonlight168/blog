@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 
 import { normalizeTitle } from "../question/text.ts";
 
-const HISTORY_LINK = /^→\s*\[回答历史\]\(([^)]+)\)\s*$/m;
+const HISTORY_LINK = /^→\s*\[回答历史\]\(([^)]+)\)\s*$/gm;
 
 /** 一级要点主句的字数上限，按「汉字当量」计。 */
 export const MAX_MAIN_UNITS = 30;
@@ -80,6 +80,30 @@ export function splitLongBullets(answer: string, limit: number = MAX_MAIN_UNITS)
   return out.join("\n");
 }
 
+/**
+ * 兜底（超行专用）：从后往前删二级补充行，直到答案不超过 maxLines 行。
+ * 「超过 15 行」不能用 splitLongBullets 救——拆分只会让行数更多；
+ * 二级要点是补充性质，删掉后一级要点一条不少，是丢内容最少的确定性收缩。
+ * 二级行全部删完仍超限（说明一级要点本身就太多）时原样返回，交给模型重写。
+ */
+export function dropSubBullets(answer: string, maxLines: number = 15): string {
+  const lines = String(answer).trim().split(/\r?\n/);
+  const counted = (line: string) => line.trim() && line.trim() !== "---";
+  const count = lines.filter(counted).length;
+  if (count <= maxLines) return answer;
+  const subIndexes = lines
+    .map((line, index) => (/^ {3}-\s/u.test(line) ? index : -1))
+    .filter((index) => index >= 0);
+  const drop = new Set<number>();
+  let remaining = count;
+  for (let i = subIndexes.length - 1; i >= 0 && remaining > maxLines; i -= 1) {
+    drop.add(subIndexes[i]);
+    remaining -= 1;
+  }
+  if (remaining > maxLines) return answer;
+  return lines.filter((_, index) => !drop.has(index)).join("\n");
+}
+
 export function slugify(title: string): string {
   return title
     .normalize("NFKD")
@@ -142,7 +166,7 @@ export function validateQuestionBlock(block: string, { prose = false, allowStar 
   if (historyIndex < 0) errors.push("缺少绝对回答历史链接");
   const answerLines = lines.slice(1, historyIndex < 0 ? lines.length : historyIndex)
     .filter((line) => line.trim() && line.trim() !== "---");
-  if (answerLines.length > 15) errors.push("答案记忆卡不得超过 15 行");
+  if (answerLines.length > 15) errors.push(`答案记忆卡不得超过 15 行（当前 ${answerLines.length} 行，优先删二级补充或合并要点）`);
   if (!answerLines.length) errors.push("题目与回答历史链接之间必须有标准答案");
   // 锚点格式全库 574/574 都是「**锚点**：`一行口诀`」。原来只拦「首行不是编号/缩进/标题」，
   // 模型照着规范正文里的「记忆锚点」四个字另写了一种样式，照样能过关（实测漏进来过一条）。

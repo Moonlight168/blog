@@ -3,6 +3,7 @@ import test from "node:test";
 
 import {
   buildQuestionBlock,
+  dropSubBullets,
   parseQuestions,
   splitLongBullets,
   validateQuestionBlock,
@@ -15,6 +16,13 @@ test("parses H2 questions and omits the answer-history link from the answer", ()
   const [question] = parseQuestions(source, "src/series/knowledge/Java/topic.md");
   assert.equal(question.title, "什么是状态机？");
   assert.match(question.answer, /状态驱动流程/);
+  assert.doesNotMatch(question.answer, /回答历史/);
+});
+
+test("重复的回答历史链接也要全部从答案里去掉", () => {
+  const source = `## 题？\n\n**锚点**：\`x\`\n\n1. **要点**：短句\n\n→ [回答历史](/private/series/答题历史/Java/t.md)\n\n→ [回答历史](/private/series/答题历史/Java/t.md#题)\n`;
+  const [question] = parseQuestions(source, "src/series/knowledge/Java/t.md");
+  assert.match(question.answer, /短句/);
   assert.doesNotMatch(question.answer, /回答历史/);
 });
 
@@ -77,6 +85,34 @@ test("兜底拆分：超长主句降级为二级补充，事实不丢且能通�
   });
   assert.match(block, /retry_count/);
   assert.match(block, /人工介入/);
+});
+
+test("超行兜底：删二级补充压到 15 行内，一级要点一条不少", () => {
+  // 锚点 1 行 + 6 个一级要点 + 10 行二级补充 = 17 行，超限
+  const points = Array.from({ length: 6 }, (_, i) => `${i + 1}. **要点${i + 1}**：第 ${i + 1} 个一级要点的主句`).join("\n");
+  const subs = Array.from({ length: 10 }, (_, i) => `   - 二级补充 ${i + 1}`).join("\n");
+  const answer = `**锚点**：\`压行测试\`\n\n${points}\n${subs}`;
+  const trimmed = dropSubBullets(answer);
+  const lineCount = trimmed.split("\n").filter((line) => line.trim() && line.trim() !== "---").length;
+  assert.ok(lineCount <= 15, `压缩后应不超过 15 行，实际 ${lineCount}`);
+  // 一级要点一条不少
+  for (let i = 1; i <= 6; i += 1) assert.match(trimmed, new RegExp(`${i}\\. \\*\\*要点${i}\\*\\*`));
+  // 从尾部开始删：留下的应是最靠前的二级补充
+  assert.match(trimmed, /二级补充 1\n/);
+  assert.doesNotMatch(trimmed, /二级补充 10/);
+});
+
+test("超行兜底：二级删完仍超限时原样返回，交给模型重写", () => {
+  const points = Array.from({ length: 18 }, (_, i) => `${i + 1}. **要点${i + 1}**：主句`).join("\n");
+  const answer = `**锚点**：\`x\`\n\n${points}`;
+  assert.equal(dropSubBullets(answer), answer);
+});
+
+test("超行报错带上当前行数，模型重写才知道要删多少", () => {
+  const lines = Array.from({ length: 16 }, (_, i) => `${i + 1}. **要点${i + 1}**：主句`).join("\n");
+  const block = `## 题？\n\n**锚点**：\`x\`\n\n${lines}\n\n→ [回答历史](/private/series/答题历史/Java/t.md#题)\n`;
+  const errors = validateQuestionBlock(block);
+  assert.ok(errors.some((error) => /当前 17 行/.test(error)), `错误要带行数：${errors.join("；")}`);
 });
 
 test("锚点写法固定为 **锚点**：`一行口诀`，写成「记忆锚点：」会被拒绝", () => {

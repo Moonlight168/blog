@@ -26,11 +26,15 @@ async function removeSession() {
     message.error(error instanceof Error ? error.message : "删除失败");
   } finally { deleting.value = false; }
 }
+/** 追问不计分、不归档，但属于本场记录，挂在发生时的题目下回看 */
+interface FollowupExchange { question: string; answer: string; createdAt?: string }
 /** 总评是三行固定格式，breaks:true 让单换行也生效；html:false 已转义原始 HTML */
 interface Attempt {
   id: number; questionTitle: string; rawAnswer: string;
   evaluation: { score: number; comment: string };
+  standardAnswer: string;
   historyUrl: string | null; sourcePath: string | null; knowledgeUrl: string | null;
+  followups?: FollowupExchange[];
 }
 const detail = ref<{
   session: Session; messages: Message[]; attempts: Attempt[];
@@ -123,10 +127,40 @@ onMounted(async () => { try { detail.value = await api(API.interviewReport(Strin
               </div>
             </div>
             <h3>{{ attempt.questionTitle }}</h3>
-            <h4>我的回答</h4><p>{{ attempt.rawAnswer }}</p>
-            <h4>面试官点评</h4>
-            <!-- eslint-disable-next-line vue/no-v-html -- markdown-it 以 html:false 渲染，已转义原始 HTML -->
-            <div class="attempt-comment" v-html="renderMarkdown(attempt.evaluation.comment)" />
+            <template v-if="attempt.standardAnswer">
+              <div class="answer-panel">
+                <h4>标准答案</h4>
+                <!-- eslint-disable-next-line vue/no-v-html -- markdown-it 以 html:false 渲染，已转义原始 HTML -->
+                <div class="attempt-comment" v-html="renderMarkdown(attempt.standardAnswer)" />
+              </div>
+            </template>
+            <div class="reply-panel">
+              <h4>我的回答</h4>
+              <p>{{ attempt.rawAnswer }}</p>
+            </div>
+            <!-- 点评默认收起，需要时展开对照 -->
+            <details class="fold">
+              <summary class="fold-summary">面试官点评</summary>
+              <!-- eslint-disable-next-line vue/no-v-html -- markdown-it 以 html:false 渲染，已转义原始 HTML -->
+              <div class="attempt-comment" v-html="renderMarkdown(attempt.evaluation.comment)" />
+            </details>
+            <!-- 追问挂在这道题下面：第一层看全部问题，点开某条再看面试官回应 -->
+            <details v-if="attempt.followups?.length" class="fold">
+              <summary class="fold-summary">追问记录（{{ attempt.followups.length }} 条）</summary>
+              <div class="followup-list">
+                <details v-for="(item, followupIndex) in attempt.followups" :key="followupIndex" class="fold followup-item">
+                  <summary class="fold-summary followup-summary">
+                    <span class="followup-label">我的追问</span>
+                    <span class="followup-question">{{ item.question }}</span>
+                  </summary>
+                  <div class="followup-reply">
+                    <span class="message-label">面试官回应</span>
+                    <!-- eslint-disable-next-line vue/no-v-html -- markdown-it 以 html:false 渲染，已转义原始 HTML -->
+                    <div class="attempt-comment" v-html="renderMarkdown(item.answer)" />
+                  </div>
+                </details>
+              </div>
+            </details>
           </div>
         </article>
       </div>

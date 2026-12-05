@@ -119,6 +119,14 @@ test("会话落库失败时可回滚已归档的文件和答题记录", async ()
   await result.rollback();
 });
 
+test("判重模型没返回 JSON 时按新题归档，不能丢掉这次作答", async () => {
+  const env = makeEnv({ candidates: [{ id: "q1", normalized_title: "旧题？" }] });
+  env.agent.judgeDuplicate = async () => { throw new Error("模型未返回 JSON 对象"); };
+
+  await submit(env, { title: "JWT 过滤器怎么鉴权？" });
+  assert.equal(env.db.prepare("SELECT COUNT(*) AS total FROM attempts").get()?.total, 1);
+});
+
 test("回滚不覆盖归档后的外部文件修改", async () => {
   const env = makeEnv();
   const result = await submit(env, { title: "线程池怎么关闭？" });

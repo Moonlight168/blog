@@ -51,6 +51,19 @@ test("书面测评全部章节要求归属，并拒绝缺少归属的新题", as
     assert.equal((await agent.generatePaper({ session, count: 1 }))[0].topic, "集合");
   });
 });
+
+test("判重与章节匹配要留足输出预算（64 会被推理型模型整个花在思考上，正文为空）", async () => {
+  await withStubbedChat({ kind: "new" }, async (agent, body) => {
+    await agent.judgeDuplicate({ title: "题？", candidates: [{ id: "q1", title: "题？" }] });
+    const tokens = Number((body() as ChatBody & { max_tokens?: number }).max_tokens);
+    assert.ok(tokens >= 256, `判重的 max_tokens 应当 ≥256，实际 ${tokens}`);
+  });
+  await withStubbedChat({ chapter: "集合" }, async (agent, body) => {
+    await agent.matchChapter({ topic: "集合", series: "Java", chapters: ["集合", "多线程"] });
+    const tokens = Number((body() as ChatBody & { max_tokens?: number }).max_tokens);
+    assert.ok(tokens >= 256, `章节匹配的 max_tokens 应当 ≥256，实际 ${tokens}`);
+  });
+});
 const ANSWER = "1. **要点**：短句";
 
 /** 一次请求里我们关心的部分：发给模型的 messages */
@@ -179,6 +192,19 @@ test("提示词：笔试出题同样要求第一人称、不要旁白", async ()
     const system = String(lastBody().messages[0].content);
     assert.match(system, /第一人称/);
     assert.match(system, /旁白/);
+    assert.match(system, /应届生或初级工程师/);
+  });
+});
+
+test("提示词：出题面向应届生和初级工程师，不考源码和复杂架构", async () => {
+  await withStubbedChat(QUESTION_REPLY, async (agent) => {
+    await agent.generateQuestion({
+      session: makeSession({ series: "Java", chapterPath: "Java/集合.md", resumeExcerpt: "简历", skillSnapshot: "" }),
+    });
+    const system = String(lastBody().messages[0].content);
+    assert.match(system, /应届生或初级工程师/);
+    assert.match(system, /能通过大部分校招/);
+    assert.match(system, /不考源码级实现/);
   });
 });
 
@@ -197,13 +223,102 @@ test("选了目标 JD 时提示词带上它；没选时不带", async () => {
   });
 });
 
-test("总评的提示词同样带上目标 JD", async () => {
+test("简历深挖：不选目标岗位时不注入 JD，只按所选板块出题", async () => {
+  await withStubbedChat(QUESTION_REPLY, async (agent) => {
+    await agent.generateQuestion({
+      session: makeSession({
+        mode: "jd", series: "岗位定制", chapterPath: "", jdPath: "", jdExcerpt: JD,
+        resumeFocus: "project", resumeExcerpt: "简历", skillSnapshot: "",
+      }),
+    });
+    const messages = lastBody().messages;
+    assert.ok(!JSON.stringify(messages).includes("LangGraph"), "简历深挖不该带 JD 正文");
+    assert.match(String(messages[0].content), /实习与项目经历/, "项目方向要限定在实习/项目板块");
+  });
+});
+
+test("目标是「简历深挖」文件时同样不注入 JD，技能方向要出八股题", async () => {
+  await withStubbedChat(QUESTION_REPLY, async (agent) => {
+    await agent.generateQuestion({
+      session: makeSession({
+        mode: "jd", series: "岗位定制", chapterPath: "",
+        jdPath: "resume/zhangsan/jobs/简历深挖.md", jdExcerpt: JD, resumeFocus: "skill",
+        resumeExcerpt: "简历", skillSnapshot: "",
+      }),
+    });
+    const messages = lastBody().messages;
+    assert.ok(!JSON.stringify(messages).includes("LangGraph"), "「简历深挖」文件不是真 JD，不能注入");
+    const system = String(messages[0].content);
+    assert.match(system, /专业技能/);
+    assert.match(system, /八股\/原理型问题/, "技能方向必须明确出八股/原理题");
+    assert.match(system, /不要问具体项目经历/, "技能方向不能滑回项目经历");
+    assert.match(system, /不要绑定具体项目经历/);
+  });
+});
+
+test("选了具体岗位时仍注入 JD，并按方向限定简历侧范围", async () => {
+  await withStubbedChat(QUESTION_REPLY, async (agent) => {
+    await agent.generateQuestion({
+      session: makeSession({
+        mode: "jd", series: "岗位定制", chapterPath: "",
+        jdPath: "resume/zhangsan/jobs/AI应用.md", jdExcerpt: JD, resumeFocus: "project",
+        resumeExcerpt: "简历", skillSnapshot: "",
+      }),
+    });
+    const messages = lastBody().messages;
+    assert.match(JSON.stringify(messages), /LangGraph/, "具体岗位的 JD 正文要进提示词");
+    assert.match(String(messages[0].content), /实习与项目经历/);
+  });
+});
+
+test("简历深挖的考点提纲只拆所选板块，且不带 JD", async () => {
+  await withStubbedChat({ focuses: [] }, async (agent) => {
+    await agent.outlineResume({
+      session: makeSession({
+        mode: "jd", jdPath: "", jdExcerpt: JD, resumeFocus: "skill", resumeExcerpt: "简历",
+      }),
+    });
+    const messages = lastBody().messages;
+    assert.match(JSON.stringify(messages), /只拆「专业技能」板块/);
+    assert.ok(!JSON.stringify(messages).includes("LangGraph"), "简历深挖的提纲不该带 JD");
+  });
+});
+
+test("总评的提示词同样带上目标 JD，并要求简短、方便记忆", async () => {
   await withStubbedChat({ level: "一般", weak: "并发", next: "多练" }, async (agent) => {
     await agent.summarize({
       session: makeSession({ series: "Java", chapterPath: "Java/JVM.md", completedCount: 1, jdExcerpt: JD, skillSnapshot: "" }),
       attempts: [{ title: "题？", score: 60, comment: "点评" }],
     });
-    assert.match(JSON.stringify(lastBody().messages), /LangGraph/, "JD 正文要进总评提示词");
+    const messages = JSON.stringify(lastBody().messages);
+    assert.match(messages, /LangGraph/, "JD 正文要进总评提示词");
+    assert.match(messages, /不超过 20 字/);
+    assert.match(messages, /最多 3 个知识点/);
+    assert.match(messages, /最多 3 条/);
+    assert.match(messages, /不要逐题复述点评/);
+  });
+});
+
+test("标准答案要按面试场景口述，并强调方便记忆", async () => {
+  await withStubbedChat(QUESTION_REPLY, async (agent) => {
+    await agent.generateQuestion({
+      session: makeSession({
+        mode: "jd", series: "岗位定制", chapterPath: "", jdPath: "", resumeFocus: "project",
+        resumeExcerpt: "简历", skillSnapshot: "",
+      }),
+    });
+    assert.match(String(lastBody().messages[0].content), /背景一句 → 我的做法/);
+    assert.match(String(lastBody().messages[0].content), /方便记忆/);
+  });
+  await withStubbedChat(QUESTION_REPLY, async (agent) => {
+    await agent.generateQuestion({
+      session: makeSession({
+        mode: "jd", series: "岗位定制", chapterPath: "", jdPath: "", resumeFocus: "skill",
+        resumeExcerpt: "简历", skillSnapshot: "",
+      }),
+    });
+    assert.match(String(lastBody().messages[0].content), /先给结论，再讲 2 到 3 个关键点/);
+    assert.match(String(lastBody().messages[0].content), /方便记忆/);
   });
 });
 

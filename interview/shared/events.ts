@@ -12,6 +12,8 @@ export const EVENT = {
   tool: "tool",
   /** 模型正在说的字 */
   draft: "draft",
+  /** 追问原话已整理成完整问句，先把用户气泡更新掉，再显示回答 */
+  user: "user",
   /** 评分结果定了 */
   evaluation: "evaluation",
   /** 这一轮结束，带最终数据 */
@@ -50,6 +52,11 @@ export interface EvaluationEvent {
   evaluation: { score: number; comment: string };
 }
 
+export interface UserEvent {
+  type: "user";
+  content: string;
+}
+
 export interface ResultEvent<T = unknown> {
   type: "result";
   data: T;
@@ -64,6 +71,7 @@ export type StreamEvent =
   | StageEvent
   | ToolEvent
   | DraftEvent
+  | UserEvent
   | EvaluationEvent
   | ResultEvent
   | ErrorEvent;

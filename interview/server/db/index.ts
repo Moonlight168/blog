@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
-import type { Message, Session, SessionRow } from "../../shared/types.ts";
+import type { Message, ResumeFocus, Session, SessionRow } from "../../shared/types.ts";
 
 /** 打开后的 SQLite 连接。全仓传这个对象，不再传文件路径。 */
 export type Db = DatabaseSync;
@@ -40,6 +40,7 @@ export function openDatabase(file: string): Db {
       completed_count INTEGER NOT NULL DEFAULT 0,
       skill_snapshot TEXT NOT NULL, resume_excerpt TEXT NOT NULL,
       jd_path TEXT NOT NULL DEFAULT '', jd_excerpt TEXT NOT NULL DEFAULT '',
+      resume_focus TEXT NOT NULL DEFAULT 'skill',
       paper_questions TEXT NOT NULL DEFAULT '[]', paper_index INTEGER NOT NULL DEFAULT 0,
       paused_at TEXT, paused_ms INTEGER NOT NULL DEFAULT 0
     );
@@ -68,6 +69,8 @@ export function openDatabase(file: string): Db {
   // 目标 JD：出题与总评都会带上它
   if (!columns.has("jd_path")) db.exec("ALTER TABLE sessions ADD COLUMN jd_path TEXT NOT NULL DEFAULT ''");
   if (!columns.has("jd_excerpt")) db.exec("ALTER TABLE sessions ADD COLUMN jd_excerpt TEXT NOT NULL DEFAULT ''");
+  // 岗位定制下简历侧的聚焦方向（技能 / 项目），老会话补默认技能
+  if (!columns.has("resume_focus")) db.exec("ALTER TABLE sessions ADD COLUMN resume_focus TEXT NOT NULL DEFAULT 'skill'");
   if (!columns.has("paper_questions")) db.exec("ALTER TABLE sessions ADD COLUMN paper_questions TEXT NOT NULL DEFAULT '[]'");
   if (!columns.has("paper_index")) db.exec("ALTER TABLE sessions ADD COLUMN paper_index INTEGER NOT NULL DEFAULT 0");
   // 暂停：paused_at 非空表示正在暂停中，paused_ms 是累计已暂停时长（超时判定要扣除）
@@ -83,6 +86,11 @@ export function openDatabase(file: string): Db {
   return db;
 }
 
+/** 简历聚焦方向只认 skill / project，其他一律回落技能（老数据、异常值都走这里） */
+export function normalizeResumeFocus(value: unknown): ResumeFocus {
+  return value === "project" ? "project" : "skill";
+}
+
 export function rowToSession(row: SessionRow | undefined | null): Session | null {
   if (!row) return null;
   return {
@@ -93,6 +101,7 @@ export function rowToSession(row: SessionRow | undefined | null): Session | null
     completedCount: row.completed_count,
     skillSnapshot: row.skill_snapshot, resumeExcerpt: row.resume_excerpt,
     jdPath: row.jd_path ?? "", jdExcerpt: row.jd_excerpt ?? "",
+    resumeFocus: normalizeResumeFocus(row.resume_focus),
     paperQuestions: JSON.parse(row.paper_questions || "[]"), paperIndex: row.paper_index ?? 0,
     pausedAt: row.paused_at ?? null, pausedMs: row.paused_ms ?? 0,
   };
@@ -100,15 +109,16 @@ export function rowToSession(row: SessionRow | undefined | null): Session | null
 
 export function saveSession(db: Db, session: Session): void {
   db.prepare(`INSERT INTO sessions
-    (id,resume_path,series,chapter_path,mode,duration_minutes,status,started_at,ended_at,current_question,completed_count,skill_snapshot,resume_excerpt,jd_path,jd_excerpt,paper_questions,paper_index,paused_at,paused_ms)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+    (id,resume_path,series,chapter_path,mode,duration_minutes,status,started_at,ended_at,current_question,completed_count,skill_snapshot,resume_excerpt,jd_path,jd_excerpt,resume_focus,paper_questions,paper_index,paused_at,paused_ms)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
     ON CONFLICT(id) DO UPDATE SET status=excluded.status,ended_at=excluded.ended_at,current_question=excluded.current_question,
       completed_count=excluded.completed_count,paper_index=excluded.paper_index,
       paused_at=excluded.paused_at,paused_ms=excluded.paused_ms`)
     .run(session.id, session.resumePath, session.series, session.chapterPath, session.mode, session.durationMinutes,
-      session.status, session.startedAt, session.endedAt ?? null, JSON.stringify(session.currentQuestion),
+      session.status, session.startedAt, session.endedAt ?? null, JSON.stringify(session.currentQuestion ?? null),
       session.completedCount ?? 0, session.skillSnapshot ?? "", session.resumeExcerpt ?? "",
       session.jdPath ?? "", session.jdExcerpt ?? "",
+      normalizeResumeFocus(session.resumeFocus),
       JSON.stringify(session.paperQuestions ?? []), session.paperIndex ?? 0,
       session.pausedAt ?? null, session.pausedMs ?? 0);
 }

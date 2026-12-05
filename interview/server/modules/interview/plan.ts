@@ -29,9 +29,13 @@ export function planKey(session: Session): string {
   const version = createHash("sha256")
     .update(`${session.resumeExcerpt ?? ""}\0${session.jdExcerpt ?? ""}\0${session.skillSnapshot ?? ""}`)
     .digest("hex").slice(0, 12);
-  return session.mode === "jd"
-    ? `jd|${session.resumePath}|${session.jdPath ?? ""}|${version}`
-    : `chapter|${session.resumePath}|${session.chapterPath}|${version}`;
+  if (session.mode !== "jd") {
+    return `chapter|${session.resumePath}|${session.chapterPath}|${version}`;
+  }
+  // 岗位定制：技能与项目是两个互不相同的考点池，各自推进进度；
+  // 简历深挖（jdPath 为空）也要和具体岗位区分开，否则复用别人岗位的考点。
+  const focus = session.resumeFocus === "project" ? "project" : "skill";
+  return `jd|${session.resumePath}|${session.jdPath ?? ""}|${focus}|${version}`;
 }
 
 /** 章节模式的考点表：直接拿题库里这一章已有的题目标题（0 成本，不调模型） */

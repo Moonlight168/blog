@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { advanceInterview, handleInterviewMessage } from "../../../server/modules/interview/flow.ts";
+import { advanceInterview, handleInterviewFollowup, handleInterviewMessage } from "../../../server/modules/interview/flow.ts";
 import { makeSession } from "../../helpers/factories.ts";
 import type { Evaluation, SessionWithFocus } from "../../../shared/types.ts";
 
@@ -118,6 +118,81 @@ test("追问只答疑，不点评不归档", async () => {
   assert.deepEqual(calls, ["piAgent"]);
   assert.deepEqual(result.messages.map((m) => m.kind), ["followup"]);
   assert.equal(result.session.completedCount, undefined);
+});
+
+test("追问记录前把零散原话整理成完整问句", async () => {
+  const result = await handleInterviewMessage({
+    session: session(),
+    text: "那 G1 和 CMS 有啥区别",
+    piAgent: { async run() { return { action: "followup", reply: "回收流程不同" }; } },
+    agent: { async normalizeFollowup() { return "G1 和 CMS 的回收流程有什么区别？"; } },
+  });
+
+  assert.equal(result.userText, "G1 和 CMS 的回收流程有什么区别？");
+  assert.deepEqual(result.messages.map((m) => m.kind), ["followup"]);
+});
+
+test("整理追问失败时保留原话", async () => {
+  const result = await handleInterviewMessage({
+    session: session(),
+    text: "原话",
+    piAgent: { async run() { return { action: "followup", reply: "答" }; } },
+    agent: { async normalizeFollowup() { throw new Error("模型失败"); } },
+  });
+
+  assert.equal(result.userText, "原话");
+});
+
+test("结束后的追问也整理后记录", async () => {
+  const result = await handleInterviewFollowup({
+    session: session({ status: "completed" }),
+    text: "刚才那题再讲讲",
+    piAgent: { async run() { return { action: "followup", reply: "答" }; } },
+    agent: { async normalizeFollowup() { return "刚才那道题的解题思路能再讲一遍吗？"; } },
+  });
+
+  assert.equal(result.userText, "刚才那道题的解题思路能再讲一遍吗？");
+});
+
+test("面试结束后仍可追问：只答疑，不评分也不归档", async () => {
+  const calls: string[] = [];
+  const piAgent = { async run(input: { followupOnly?: boolean }) {
+    calls.push(`followupOnly:${input.followupOnly}`);
+    return { action: "followup", reply: "这题的关键是先说结论再展开" };
+  } };
+  const result = await handleInterviewFollowup({
+    session: session({ status: "completed" }), text: "刚才那题能再讲讲吗？", piAgent,
+  });
+
+  assert.deepEqual(calls, ["followupOnly:true"], "答疑必须明确告诉模型只回答问题");
+  assert.deepEqual(result.messages.map((m) => m.kind), ["followup"]);
+  assert.equal(result.messages[0].content, "这题的关键是先说结论再展开");
+  assert.equal(result.commitArchive, undefined, "追问不产生归档");
+});
+
+test("结束后的追问被模型当成回答时也不评分，只回提示", async () => {
+  let archived = false;
+  const piAgent = { async run() { return { action: "answer", evaluation: { score: 100, comment: "满分" } }; } };
+  const result = await handleInterviewFollowup({
+    session: session({ status: "completed" }), text: "我的回答", piAgent,
+    archive: async () => { archived = true; return {}; },
+  });
+
+  assert.deepEqual(result.messages.map((m) => m.kind), ["followup"]);
+  assert.match(result.messages[0].content, /已经结束/);
+  assert.equal(archived, false, "结束后绝不能再归档");
+});
+
+test("结束后在对话框打「下一题」也不会出题", async () => {
+  const calls: string[] = [];
+  const piAgent = { async run() { calls.push("run"); return { action: "followup", reply: "不该走到这里" }; } };
+  const result = await handleInterviewFollowup({
+    session: session({ status: "completed" }), text: "下一题", piAgent,
+  });
+
+  assert.deepEqual(calls, [], "结束后的「下一题」必须拦在模型之前");
+  assert.deepEqual(result.messages.map((m) => m.kind), ["followup"]);
+  assert.match(result.messages[0].content, /已经结束/);
 });
 
 test("面试到时后拒绝迟到回答并直接收尾", async () => {

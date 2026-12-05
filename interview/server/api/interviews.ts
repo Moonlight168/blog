@@ -2,7 +2,7 @@ import fs from "node:fs";
 import { randomUUID } from "node:crypto";
 
 import { HttpError, type Route } from "./router.ts";
-import { asRows } from "../db/index.ts";
+import { asRows, normalizeResumeFocus } from "../db/index.ts";
 import { API, PATTERN } from "../../shared/routes.ts";
 import { config } from "../infra/config/index.ts";
 import { isAllowedJob, isAllowedResume, readResume } from "../context.ts";
@@ -13,7 +13,8 @@ import { expired } from "../modules/interview/timer.ts";
 import { discardInterviewSession } from "../modules/interview/discard.ts";
 import { deleteAgentSession } from "../agent/session.ts";
 import { removeWorkspace, workspacePathOf } from "../agent/workspace.ts";
-import { advanceInterview, handleInterviewMessage } from "../modules/interview/flow.ts";
+import { advanceInterview, handleInterviewFollowup, handleInterviewMessage } from "../modules/interview/flow.ts";
+import { followupsByAttempt } from "../modules/interview/transcript.ts";
 import { listRealInterviews, readRealInterview } from "../modules/interview/real.ts";
 import {
   HR_CHAPTER, HR_SERIES, agent, archive, attemptStats, averageScore,
@@ -25,6 +26,13 @@ function requireSession(id: string) {
   const session = rowToSession(db.prepare("SELECT * FROM sessions WHERE id=?").get(id) as never);
   if (!session) throw new HttpError(404, "面试记录不存在");
   return session;
+}
+
+/** 0 = 不限时；其余收敛到 5～180 分钟，缺省 30 */
+function normalizeDuration(value: unknown): number {
+  const minutes = Number(value);
+  if (minutes === 0) return 0;
+  return Math.min(180, Math.max(5, minutes || 30));
 }
 
 export default [
@@ -51,7 +59,7 @@ export default [
       if (jdPath && (!isAllowedJob(jdPath, config.resumeDir) || !fs.existsSync(jdPath) || !fs.statSync(jdPath).isFile())) {
         throw new HttpError(400, "目标岗位必须是简历目录下的 Markdown / TXT / HTML 文件");
       }
-      if (jdMode && !jdPath) throw new HttpError(400, "岗位定制面试需要先选择目标岗位");
+      // 岗位定制不再强制选目标岗位：不选等价于「简历深挖」，只按简历出题
 
       // 岗位定制、「全部」章节（chapterPath 留空）都不指定具体章节，由模型按题目内容决定归档位置。
       // 但「全部」仍然锁着分类，分类必须真实存在 —— 否则会凭空造出一个新分类出来。
@@ -72,7 +80,8 @@ export default [
         // 留空 = 选的是「全部」：本分类下由模型挑章节。岗位定制同样是空，只是它的分类也归模型定
         chapterPath: jdMode ? "" : hrMode ? HR_CHAPTER : String(body.chapterPath ?? "").trim(),
         mode,
-        durationMinutes: Math.min(180, Math.max(5, Number(body.durationMinutes) || 30)),
+        // 0 表示不限时，其余按 5～180 分钟收敛
+        durationMinutes: normalizeDuration(body.durationMinutes),
         status: "active",
         startedAt: new Date().toISOString(),
         endedAt: null,
@@ -83,6 +92,8 @@ export default [
         jdPath: jdPath || "",
         // readResume 对 .md/.txt 原样读、对 .html 转 Markdown，JD 也走同一条路
         jdExcerpt: jdPath ? readResume(jdPath).slice(0, 8_000) : "",
+        // 目标岗位为空（简历深挖）时也保留方向，技能/项目只圈定简历侧范围
+        resumeFocus: jdMode ? normalizeResumeFocus(body.resumeFocus) : "skill",
         paperQuestions: [],
         paperIndex: 0,
         pausedAt: null,
@@ -161,8 +172,9 @@ export default [
     pattern: PATTERN.interviewReport,
     handler: ({ params }) => {
       const session = requireSession(params.id);
-      const attempts = asRows<{ id: number; questionTitle: string; questionId: string; sourcePath: string; rawAnswer: string; evaluation: string; createdAt: string }>(
-        db.prepare("SELECT id,question_title AS questionTitle,question_id AS questionId,source_path AS sourcePath,raw_answer AS rawAnswer,evaluation,created_at AS createdAt FROM attempts WHERE session_id=? ORDER BY id").all(session.id),
+      const messages = messagesFor(session.id);
+      const attemptRows = asRows<{ id: number; questionTitle: string; questionId: string; sourcePath: string; rawAnswer: string; evaluation: string; standardAnswer: string; createdAt: string }>(
+        db.prepare("SELECT id,question_title AS questionTitle,question_id AS questionId,source_path AS sourcePath,raw_answer AS rawAnswer,evaluation,standard_answer AS standardAnswer,created_at AS createdAt FROM attempts WHERE session_id=? ORDER BY id").all(session.id),
       )
         .map((row) => {
           const question = row.questionId
@@ -181,11 +193,14 @@ export default [
               : null,
           };
         });
+      // 追问不评分、不归档，但属于本场记录；挂到它发生时的题目下，历史详情里按题折叠回看
+      const followups = followupsByAttempt(messages, attemptRows.length);
+      const attempts = attemptRows.map((attempt, index) => ({ ...attempt, followups: followups[index] }));
       const titles = new Set(attempts.map((item) => item.questionTitle));
       const archived = new Set(attempts.filter((item) => item.knowledgeUrl).map((item) => item.questionTitle));
       return {
         session,
-        messages: messagesFor(session.id),
+        messages,
         attempts,
         docsBaseUrl: config.docsBaseUrl,
         questionCount: titles.size,
@@ -210,7 +225,8 @@ export default [
         // 暂停中不接受任何消息（含下一题/结束）：界面上这些都禁用了，这里是兜底。
         // 放在引擎之前，否则引擎只会笼统地说「面试已结束」，还会变成 500。
         if (session.status === "paused") throw new HttpError(409, "面试已暂停，请先点「继续」");
-        if (session.status !== "active") throw new HttpError(409, "面试已结束");
+        // 结束后不能再出题或收尾，但可以继续追问（答疑不评分、不归档）
+        if (session.status !== "active" && body.action) throw new HttpError(409, "面试已结束");
 
         const requestController = new AbortController();
         request.once("aborted", () => requestController.abort());
@@ -231,16 +247,18 @@ export default [
         if (action === "next" && !wasExpired) await prepareGeneration(session, 1);
         const result = wasExpired
           ? await advanceInterview({ session, ending: true, agent, listAttempts })
-          : action
-            ? await advanceInterview({ session, ending: action === "end", agent, listAttempts })
-            : await handleInterviewMessage({
-              session, text: content, piAgent, agent, archive, listAttempts,
-              onEvent: emit, signal: requestController.signal,
-            });
+          : session.status !== "active"
+            ? await handleInterviewFollowup({ session, text: content, piAgent, agent, onEvent: emit, signal: requestController.signal })
+            : action
+              ? await advanceInterview({ session, ending: action === "end", agent, listAttempts })
+              : await handleInterviewMessage({
+                session, text: content, piAgent, agent, archive, listAttempts,
+                onEvent: emit, signal: requestController.signal,
+              });
 
         try {
           requestController.signal.throwIfAborted();
-          persistTurn(result.session, action || wasExpired ? null : content, result.messages);
+          persistTurn(result.session, action || wasExpired ? null : (result.userText ?? content), result.messages);
           result.commitArchive?.();
         } catch (error) {
           await result.rollbackArchive?.();
