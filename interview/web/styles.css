@@ -427,9 +427,9 @@ main { height: calc(100vh - 72px); height: calc(100dvh - 72px); }
   .message { margin-bottom: 16px; gap: 10px; }
   .avatar { flex: 0 0 36px; height: 36px; border-radius: 6px; font-size: 12px; }
   /* 气泡宽度扣掉头像和间距，绝不压住头像；圆角与朝向头像的小尾巴贴近微信 */
-  .bubble { position: relative; max-width: calc(100% - 46px); padding: 10px 12px; font-size: 15px; line-height: 1.6; border-radius: 6px; box-shadow: none; }
-  .user .bubble { border-radius: 6px; }
-  .message.user .bubble::after { content: ""; position: absolute; top: 12px; right: -5px; border: 5px solid transparent; border-left-color: #173f36; }
+  .bubble { position: relative; flex: 0 1 auto; min-width: 0; max-width: calc(100% - 46px); padding: 10px 12px; font-size: 15px; line-height: 1.6; border-radius: 6px; box-shadow: none; overflow-wrap: anywhere; }
+  .user .bubble { border: none; border-radius: 6px; background: #95ec69; color: #111; }
+  .message.user .bubble::after { content: ""; position: absolute; top: 12px; right: -5px; border: 5px solid transparent; border-left-color: #95ec69; }
   .message.assistant:not(.answer):not(.evaluation):not(.notice):not(.summary) .bubble::after { content: ""; position: absolute; top: 12px; left: -5px; border: 5px solid transparent; border-right-color: #fff; }
   .composer { padding: 12px 14px 16px; }
   .composer-foot { flex-direction: column; align-items: stretch; gap: 8px; }
