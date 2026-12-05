@@ -135,7 +135,7 @@ function resetFilters() {
 </script>
 
 <template>
-  <section class="page">
+  <section class="page history-page">
     <div class="page-title">
       <div><div class="eyebrow">SESSION ARCHIVE</div><h1>面试历史</h1></div>
       <router-link to="/"><n-button type="primary">开始新面试</n-button></router-link>

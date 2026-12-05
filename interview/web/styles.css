@@ -405,6 +405,17 @@ main { height: calc(100vh - 72px); height: calc(100dvh - 72px); }
   .composer-actions { flex-wrap: wrap; justify-content: flex-end; }
 
   .si-toolbar, .re-toolbar { gap: 8px; }
+
+  /* 面试历史头部：标题居左、说明居右；下一行左边评分标准、右边开始新面试 */
+  .history-page { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 42%); column-gap: 10px; row-gap: 8px; align-content: start; }
+  .history-page .page-title, .history-page .page-sub { display: contents; }
+  .history-page .page-title > div { grid-row: 1; grid-column: 1; }
+  .history-page .page-sub .muted { grid-row: 1; grid-column: 2; align-self: center; justify-self: end; max-width: 100%; margin: 0; text-align: right; font-size: 12px; line-height: 1.5; }
+  .history-page .score-guide-toggle { grid-row: 2; grid-column: 1; justify-self: start; margin: 0; }
+  .history-page .page-title > a { grid-row: 2; grid-column: 2; justify-self: end; width: auto; }
+  .history-page .page-title .n-button { width: auto; }
+  .history-page > *:not(.page-title):not(.page-sub) { grid-column: 1 / -1; }
+  .history-page .history-filters { margin: 6px 0 16px; }
 }
 
 /* 按住说话：手机上没有空格键，长按这个按钮走同一套录音逻辑 */
