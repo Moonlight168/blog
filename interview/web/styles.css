@@ -406,18 +406,18 @@ main { height: calc(100vh - 72px); height: calc(100dvh - 72px); }
   .attempt-comment table { display: block; max-width: 100%; overflow-x: auto; }
   .attempt-comment img { max-width: 100%; height: auto; }
 
-  /* 详情页手机阅读字号：正文 15px、行高 1.8，标题 17px，代码/表格 13~14px */
+  /* 详情页手机字号：比桌面更紧凑 */
   .detail-page .attempt-card { padding: 20px 16px; }
-  .detail-page .attempt-card h3 { font-size: 17px; line-height: 1.65; }
-  .detail-page .attempt-comment, .detail-page .answer-panel .attempt-comment { max-width: none; font-size: 15px; line-height: 1.8; }
-  .detail-page .attempt-comment p, .detail-page .reply-panel, .detail-page .reply-panel p { font-size: 15px; line-height: 1.8; }
-  .detail-page .attempt-comment code, .detail-page .attempt-comment pre code { font-size: 13px; }
-  .detail-page .attempt-comment table { font-size: 14px; }
-  .detail-page .review-summary .summary-body { font-size: 15px; line-height: 1.85; }
-  .detail-page .followup-question { font-size: 14px; line-height: 1.7; }
-  .detail-page .review-link { font-size: 13px; }
-  .detail-page .message-label, .detail-page .answer-panel h4 { font-size: 12px; }
-  .detail-page .score { font-size: 36px; }
+  .detail-page .attempt-card h3 { font-size: 15px; line-height: 1.6; }
+  .detail-page .attempt-comment, .detail-page .answer-panel .attempt-comment { max-width: none; font-size: 13.5px; line-height: 1.75; }
+  .detail-page .attempt-comment p, .detail-page .reply-panel, .detail-page .reply-panel p { font-size: 13.5px; line-height: 1.75; }
+  .detail-page .attempt-comment code, .detail-page .attempt-comment pre code { font-size: 12px; }
+  .detail-page .attempt-comment table { font-size: 12.5px; }
+  .detail-page .review-summary .summary-body { font-size: 13.5px; line-height: 1.8; }
+  .detail-page .followup-question { font-size: 13px; line-height: 1.65; }
+  .detail-page .review-link { font-size: 12px; }
+  .detail-page .message-label, .detail-page .answer-panel h4 { font-size: 11px; }
+  .detail-page .score { font-size: 30px; }
 
   /* 聊天区：表头压紧，按钮多了要能换行，底部说明在手机上换成上下两行 */
   .chat-head { padding: 10px 14px 8px; }
@@ -432,13 +432,13 @@ main { height: calc(100vh - 72px); height: calc(100dvh - 72px); }
 
   .si-toolbar, .re-toolbar { gap: 8px; }
 
-  /* 面试历史头部：标题、说明、场次同一行；下面一行评分标准 + 开始新面试 */
-  .history-head { grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 8px; row-gap: 8px; align-items: center; margin-bottom: 12px; }
+  /* 面试历史头部：说明与大字标题齐平，场次计数在其下方；再下一行评分标准 + 开始新面试 */
+  .history-head { grid-template-columns: minmax(0, 1fr) auto; column-gap: 8px; row-gap: 6px; margin-bottom: 12px; }
   .history-head .history-title { grid-area: 1 / 1; }
-  .history-head .history-note { grid-area: 1 / 2; justify-self: end; margin: 0; text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; font-size: 11px; }
-  .history-head .history-count { grid-area: 1 / 3; justify-self: end; margin: 0; white-space: nowrap; font-size: 11px; }
-  .history-head .score-guide-toggle { grid-area: 2 / 1; justify-self: start; margin: 0; }
-  .history-head .history-cta { grid-area: 2 / 3; justify-self: end; width: auto; }
+  .history-head .history-note { grid-area: 1 / 2; align-self: end; justify-self: end; margin: 0 0 6px; text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; font-size: 11px; }
+  .history-head .history-count { grid-area: 2 / 2; justify-self: end; margin: 0; white-space: nowrap; font-size: 11px; }
+  .history-head .score-guide-toggle { grid-area: 3 / 1; justify-self: start; margin: 0; }
+  .history-head .history-cta { grid-area: 3 / 2; justify-self: end; width: auto; }
   .history-head .history-cta .n-button { width: auto; }
 }
 
