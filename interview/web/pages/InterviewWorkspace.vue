@@ -356,6 +356,16 @@ let recordedChunks: Blob[] = [];
 
 /** 这条引擎当前能不能用：内置看浏览器有没有那个构造器，模型看服务端配没配 key */
 const voiceReady = computed(() => (voiceEngine.value === "model" ? asrAvailable.value : Boolean(speechCtor.value)));
+
+/** 手机没有空格键：长按按钮说话、松开结束，和长按空格共用同一套流程 */
+function onVoicePress(event: PointerEvent) {
+  if (!voiceReady.value || !session.value || paused.value) return;
+  try { (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId); } catch { /* 不支持指针捕获时忽略 */ }
+  startCapture();
+}
+function onVoiceRelease() {
+  if (mediaRecorder || voiceActive) stopCapture();
+}
 const voiceEngineOptions = computed(() => [
   { label: "浏览器内置（实时出字）", value: "browser" },
   { label: asrAvailable.value ? "硅基流动（更准）" : "硅基流动（未配置）", value: "model", disabled: !asrAvailable.value },
@@ -910,9 +920,19 @@ onBeforeUnmount(() => { window.clearInterval(timer); activeRequest.value?.abort(
           <span v-if="interimText" class="voice-interim">{{ interimText }}</span>
         </div>
         <div class="composer-foot">
-          <span>Enter 发送 · Shift + Enter 换行 · 长按空格语音输入</span>
+          <span>Enter 发送 · Shift + Enter 换行 · 长按空格或按住按钮语音输入</span>
           <div class="composer-actions">
             <span v-if="aiStage" class="muted">{{ aiStage }}</span>
+            <button
+              class="voice-btn"
+              :class="{ active: Boolean(voiceHint) }"
+              :disabled="!voiceReady || !session || paused"
+              :title="voiceReady ? '按住说话，松开结束' : '语音识别未配置'"
+              @pointerdown.prevent="onVoicePress"
+              @pointerup.prevent="onVoiceRelease"
+              @pointercancel="onVoiceRelease"
+              @contextmenu.prevent
+            >{{ voiceHint ? "松开结束" : "按住说话" }}</button>
             <n-button :disabled="!session || finished || sending" :loading="pausing" @click="togglePause">{{ paused ? '继续' : '暂停' }}</n-button>
             <n-button :disabled="!active || sending || pausing" @click="endConfirmOpen = true">结束</n-button>
             <n-button :disabled="!active || sending || pausing" @click="act('next')">下一题</n-button>

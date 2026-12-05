@@ -78,7 +78,7 @@ main { height: calc(100vh - 72px); }
 /* 计数用与 hero 同一套配色（深青底 + 金色点缀），别用 naive-ui 默认 Tag 的白底 */
 .hero-stat { flex: none; align-self: center; padding: 6px 14px; border-radius: 999px; border: 1px solid #f6d67952; background: #f6d6791f; color: #f6d679; font-size: 12px; font-weight: 600; white-space: nowrap; }
 /* 详情页 hero 右侧：统计 + 删除入口（深青底，沿用金色点缀） */
-.hero-actions { flex: none; display: flex; flex-direction: column; align-items: flex-end; gap: 10px; }.hero-delete { padding: 6px 14px; border-radius: 999px; border: 1px solid #f6d67952; background: transparent; color: #f6d679; font: inherit; font-size: 12px; cursor: pointer; white-space: nowrap; transition: .15s ease; }.hero-delete:hover { background: #f6d6791f; }.hero-delete:disabled { opacity: .5; cursor: default; }.attempts { display: grid; gap: 16px; }.attempt-card { display: grid; grid-template-columns: 90px 1fr; gap: 22px; padding: 26px; border: 1px solid #dedbd1; border-radius: 16px; background: #fffefa; }.score { color: #b17c25; font: 42px Georgia, serif; }.score small { font-size: 12px; }.attempt-card h3 { margin: 4px 0 18px; color: #1f2b27; font-size: 17px; line-height: 1.6; }.attempt-card h4 { margin: 15px 0 6px; color: #7a837f; font-size: 12px; letter-spacing: .04em; }
+.hero-actions { flex: none; display: flex; flex-direction: column; align-items: flex-end; gap: 10px; }.hero-delete { padding: 6px 14px; border-radius: 999px; border: 1px solid #f6d67952; background: transparent; color: #f6d679; font: inherit; font-size: 12px; cursor: pointer; white-space: nowrap; transition: .15s ease; }.hero-delete:hover { background: #f6d6791f; }.hero-delete:disabled { opacity: .5; cursor: default; }.attempts { display: flex; flex-direction: column; gap: 16px; }.attempt-card { display: grid; grid-template-columns: 90px 1fr; gap: 22px; padding: 26px; border: 1px solid #dedbd1; border-radius: 16px; background: #fffefa; }.score { color: #b17c25; font: 42px Georgia, serif; }.score small { font-size: 12px; }.attempt-card h3 { margin: 4px 0 18px; color: #1f2b27; font-size: 17px; line-height: 1.6; }.attempt-card h4 { margin: 15px 0 6px; color: #7a837f; font-size: 12px; letter-spacing: .04em; }
 /* AI 正文统一排版：14px + 1.85 行高，段落、列表、代码之间留出呼吸感 */
 .attempt-comment { max-width: 72ch; color: #3f4a46; font-size: 14px; line-height: 1.85; }
 .attempt-comment p { margin: 0 0 10px; }
@@ -323,15 +323,21 @@ main { height: calc(100vh - 72px); height: calc(100dvh - 72px); }
 .si-chat-live .si-chat-who { animation: si-live-pulse 1.2s ease-in-out infinite; }
 @keyframes si-live-pulse { 0%, 100% { opacity: .45; } 50% { opacity: 1; } }
 
-/* ---- 手机端（<=850px）：顶栏导航横向滑动，尽量不出现整页横向滚动 ---- */
+/* ---- 手机端（<=850px）：顶栏导航横向滑动，配置栏放到对话下面 ---- */
 @media (max-width: 850px) {
-  .topbar { gap: 10px; padding: 0 12px; }
+  .topbar { gap: 10px; padding: 0 12px; position: sticky; top: 0; z-index: 30; }
   .brand { flex: none; }
   .brand strong { font-size: 15px; }
-  /* 六个导航项放不下一行：品牌固定，导航自己横向滚，避免把 body 撑宽 */
-  nav { flex: 1; min-width: 0; justify-content: flex-end; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+  /* justify-content 必须是 flex-start：用 flex-end 时左侧内容在滚动容器里够不到。
+     nav a 不收缩，导航自己横向滚，避免把 body 撑宽 */
+  nav { flex: 1; min-width: 0; flex-wrap: nowrap; justify-content: flex-start; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
   nav::-webkit-scrollbar { display: none; }
-  nav a { padding: 7px 10px; font-size: 13px; white-space: nowrap; }
+  nav a { flex: 0 0 auto; padding: 7px 10px; font-size: 13px; white-space: nowrap; }
+
+  /* 对话优先占满，配置栏排在下面并可内部滚动 */
+  .workspace { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr) auto; }
+  .chat-panel { order: 1; }
+  .config-panel { order: 2; max-height: 44dvh; padding: 16px 14px; border-right: 0; border-top: 1px solid #ddd9cc; border-bottom: 0; }
 
   /* 页面留白收窄，双列表单改单列 */
   .page { padding: 22px 14px 40px; }
@@ -351,14 +357,21 @@ main { height: calc(100vh - 72px); height: calc(100dvh - 72px); }
   .retrieval-actions { flex-wrap: wrap; }
   .fused-list li { padding: 12px; }
 
-  /* 聊天区 */
+  /* 聊天区：按钮多了要能换行，底部说明在手机上换成上下两行 */
   .messages { padding: 18px 14px; }
   .message { margin-bottom: 16px; }
   .bubble { max-width: 86%; padding: 12px 14px; font-size: 14px; }
   .composer { padding: 12px 14px 16px; }
+  .composer-foot { flex-direction: column; align-items: stretch; gap: 8px; }
+  .composer-actions { flex-wrap: wrap; justify-content: flex-end; }
 
   .si-toolbar, .re-toolbar { gap: 8px; }
 }
+
+/* 按住说话：手机上没有空格键，长按这个按钮走同一套录音逻辑 */
+.voice-btn { flex: none; height: 34px; padding: 0 12px; border: 1px solid #cfd8d2; border-radius: 8px; background: #fff; color: #173f36; font: inherit; font-size: 13px; cursor: pointer; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: none; }
+.voice-btn.active { border-color: #173f36; background: #173f36; color: #f6d679; }
+.voice-btn:disabled { opacity: .5; cursor: default; }
 
 /* 更窄的机型：品牌只留图标和主标题 */
 @media (max-width: 520px) {
