@@ -320,7 +320,7 @@ const narrow = ref(false);
 let narrowQuery: MediaQueryList | undefined;
 const syncNarrow = () => { narrow.value = narrowQuery?.matches ?? false; };
 const splitDirection = computed(() => (narrow.value ? "vertical" : "horizontal"));
-const splitSize = computed(() => (narrow.value ? `${Math.round((bodyHeight.value || window.innerHeight) / 2)}px` : previewSize.value));
+const splitSize = computed(() => (narrow.value ? `${Math.round((bodyHeight.value || window.innerHeight) * 0.56)}px` : previewSize.value));
 const splitMin = computed(() => (narrow.value ? "160px" : `${MIN_PREVIEW}px`));
 const splitMax = computed(() => (narrow.value ? `${Math.max(200, bodyHeight.value - 160)}px` : `${maxPreview.value}px`));
 
@@ -485,7 +485,7 @@ onMounted(async () => {
             <n-input
               v-model:value="instruction"
               type="textarea"
-              :autosize="{ minRows: 1, maxRows: 5 }"
+              :autosize="{ minRows: 1, maxRows: 3 }"
               placeholder="Enter 发送，Shift+Enter 换行"
               :disabled="busy"
               @keydown.enter.exact.prevent="revise"

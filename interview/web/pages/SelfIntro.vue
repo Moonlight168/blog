@@ -188,7 +188,7 @@ onMounted(async () => {
             <n-input
               v-model:value="instruction"
               type="textarea"
-              :autosize="{ minRows: 2, maxRows: 4 }"
+              :autosize="{ minRows: 1, maxRows: 3 }"
               placeholder="Enter 发送，Shift+Enter 换行"
               :disabled="busy"
               @keydown.enter.exact.prevent="revise"
