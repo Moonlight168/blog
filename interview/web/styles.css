@@ -59,6 +59,7 @@ main { height: calc(100vh - 72px); }
 .history-head .history-note { grid-area: 2 / 1; margin: 0; }
 .history-head .history-cta { grid-area: 1 / 2; justify-self: end; }
 .history-head .score-guide-toggle { grid-area: 2 / 2; justify-self: end; margin: 0; }
+.history-head .history-count { grid-area: 3 / 1 / 3 / -1; justify-self: end; margin: 0; }
 .score-guide-toggle { display: flex; align-items: center; gap: 8px; margin-left: auto; padding: 6px 12px; border: 1px solid #e6e2d8; border-radius: 999px; background: #fffefa; color: #79827f; font: inherit; font-size: 12px; white-space: nowrap; cursor: pointer; }.score-guide-toggle:hover { border-color: #d8d3c6; background: #faf9f5; }
 .score-guide-card { margin: 0 0 18px; border: 1px solid #e6e2d8; border-radius: 12px; background: #fffefa; overflow: hidden; }
 .score-guide-table { width: 100%; border-collapse: collapse; font-size: 12px; }.score-guide-table td { padding: 7px 16px; border-top: 1px solid #f0ede4; color: #56615d; }.score-guide-table tr:first-child td { border-top: 0; }.score-guide-table .score-range { width: 96px; color: #b17c25; font: 600 12px ui-monospace, monospace; white-space: nowrap; }.score-guide-table strong { color: #173f36; }
@@ -378,9 +379,8 @@ main { height: calc(100vh - 72px); height: calc(100dvh - 72px); }
   /* 面试历史：手机版重新排版 —— 标题与按钮上下排，筛选两列，日期/重置/计数各占整行 */
   .history-filters { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; align-items: center; margin: 4px 0 16px; }
   .filter-series, .filter-person, .filter-status, .filter-range { width: 100%; min-width: 0; }
-  .filter-status, .filter-range, .history-filters > .n-button, .history-count { grid-column: 1 / -1; }
+  .filter-status, .filter-range, .history-filters > .n-button { grid-column: 1 / -1; }
   .history-filters > .n-button { width: 100%; }
-  .history-count { margin-left: 0; text-align: right; }
 
   /* 列表与详情 */
   .history-grid { grid-template-columns: 1fr; gap: 12px; }
@@ -393,6 +393,18 @@ main { height: calc(100vh - 72px); height: calc(100dvh - 72px); }
   .review-bar { margin: 12px 0 18px; }
   .retrieval-actions { flex-wrap: wrap; }
   .fused-list li { padding: 12px; }
+
+  /* 历史详情：回答正文/表格/代码不能把卡片撑出屏幕 */
+  .detail-page { overflow-x: hidden; }
+  .attempt-card { min-width: 0; max-width: 100%; overflow-x: hidden; }
+  .attempt-card > * { min-width: 0; }
+  .attempt-head { flex-wrap: wrap; row-gap: 6px; }
+  .attempt-links { flex-wrap: wrap; justify-content: flex-end; min-width: 0; margin-left: auto; }
+  .answer-panel { min-width: 0; max-width: 100%; }
+  .attempt-comment { min-width: 0; max-width: 100%; overflow-x: auto; overflow-wrap: anywhere; word-break: break-word; }
+  .attempt-comment pre, .attempt-comment code { max-width: 100%; overflow-x: auto; white-space: pre-wrap; }
+  .attempt-comment table { display: block; max-width: 100%; overflow-x: auto; }
+  .attempt-comment img { max-width: 100%; height: auto; }
 
   /* 聊天区：表头压紧，按钮多了要能换行，底部说明在手机上换成上下两行 */
   .chat-head { padding: 10px 14px 8px; }
@@ -411,8 +423,9 @@ main { height: calc(100vh - 72px); height: calc(100dvh - 72px); }
   .history-head { column-gap: 10px; row-gap: 8px; margin-bottom: 12px; }
   .history-head .history-title { grid-area: 1 / 1; }
   .history-head .history-note { grid-area: 1 / 2; justify-self: end; margin: 0; text-align: right; white-space: nowrap; font-size: 12px; }
-  .history-head .score-guide-toggle { grid-area: 2 / 1; justify-self: start; margin: 0; }
-  .history-head .history-cta { grid-area: 2 / 2; justify-self: end; width: auto; }
+  .history-head .history-count { grid-area: 2 / 2; justify-self: end; margin: 0; font-size: 12px; }
+  .history-head .score-guide-toggle { grid-area: 3 / 1; justify-self: start; margin: 0; }
+  .history-head .history-cta { grid-area: 3 / 2; justify-self: end; width: auto; }
   .history-head .history-cta .n-button { width: auto; }
 }
 

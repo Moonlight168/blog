@@ -139,6 +139,7 @@ function resetFilters() {
     <div class="history-head">
       <div class="history-title"><div class="eyebrow">SESSION ARCHIVE</div><h1>面试历史</h1></div>
       <p class="muted history-note">回看问题、原始回答和逐题点评。</p>
+      <span class="history-count">{{ visible.length }} / {{ rows.length }} 场</span>
       <button class="score-guide-toggle" @click="showGuide = !showGuide">
         <span class="eyebrow">评分标准</span>
         <span>每题 0–100 分{{ showGuide ? "，收起" : "，展开" }}</span>
@@ -164,7 +165,6 @@ function resetFilters() {
       <n-date-picker v-model:value="rangeFilter" class="filter-range" type="daterange" clearable
         start-placeholder="起始日期" end-placeholder="结束日期" />
       <n-button :disabled="!filtering" @click="resetFilters">重置</n-button>
-      <span class="history-count">{{ visible.length }} / {{ rows.length }} 场</span>
     </div>
 
     <n-spin :show="loading">
