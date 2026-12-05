@@ -432,13 +432,13 @@ main { height: calc(100vh - 72px); height: calc(100dvh - 72px); }
 
   .si-toolbar, .re-toolbar { gap: 8px; }
 
-  /* 面试历史头部：说明与大字标题齐平，场次计数在其下方；再下一行评分标准 + 开始新面试 */
-  .history-head { grid-template-columns: minmax(0, 1fr) auto; column-gap: 8px; row-gap: 6px; margin-bottom: 12px; }
+  /* 面试历史头部：右列说明与计数上下贴合大字标题的范围；下一行评分标准 + 开始新面试 */
+  .history-head { grid-template-columns: minmax(0, 1fr) auto; column-gap: 8px; row-gap: 8px; margin-bottom: 12px; }
   .history-head .history-title { grid-area: 1 / 1; }
-  .history-head .history-note { grid-area: 1 / 2; align-self: end; justify-self: end; margin: 0 0 6px; text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; font-size: 11px; }
-  .history-head .history-count { grid-area: 2 / 2; justify-self: end; margin: 0; white-space: nowrap; font-size: 11px; }
-  .history-head .score-guide-toggle { grid-area: 3 / 1; justify-self: start; margin: 0; }
-  .history-head .history-cta { grid-area: 3 / 2; justify-self: end; width: auto; }
+  .history-head .history-note { grid-area: 1 / 2; align-self: start; justify-self: end; margin: 15px 0 0; text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; font-size: 11px; }
+  .history-head .history-count { grid-area: 1 / 2; align-self: end; justify-self: end; margin: 0 0 8px; white-space: nowrap; font-size: 11px; }
+  .history-head .score-guide-toggle { grid-area: 2 / 1; justify-self: start; margin: 0; }
+  .history-head .history-cta { grid-area: 2 / 2; justify-self: end; width: auto; }
   .history-head .history-cta .n-button { width: auto; }
 }
 
