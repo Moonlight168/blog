@@ -107,6 +107,15 @@ function openRow(event: MouseEvent, row: Row) {
   void router.push(targetOf(row));
 }
 
+/** 未结束的场次可以回到演练台接着面；工作台挂载时会读这个 key 恢复会话 */
+function continueInterview(row: Row) {
+  localStorage.setItem("interview-session", row.id);
+  void router.push("/");
+}
+
+/** 进行中或已暂停的模拟面试才能继续 */
+const canContinue = (row: Row) => !isReal(row) && (row.status === "active" || row.status === "paused");
+
 /** 删除一条历史记录：服务端只删这一场的 session/messages/attempts，已归档进知识库的题目不动 */
 async function removeRow(row: Row) {
   if (deletingId.value) return;
@@ -192,6 +201,9 @@ function resetFilters() {
           <p v-else>{{ resumeLabel(row.resumePath) }}<span v-if="row.durationMinutes"> · {{ durationLabel(row.durationMinutes) }}</span></p>
           <strong v-if="isReal(row)">共 {{ row.fileCount }} 份材料</strong>
           <strong v-else>{{ statLabel(row.averageScore, row.questionCount, row.archivedCount) }}</strong>
+          <div v-if="canContinue(row)" class="history-continue">
+            <n-button size="small" type="primary" @click.stop="continueInterview(row)">继续面试</n-button>
+          </div>
         </div>
       </div>
       <n-empty v-else-if="!loading" :description="filtering ? '没有符合筛选条件的面试' : '还没有面试记录'" />

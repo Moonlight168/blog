@@ -24,7 +24,13 @@ main { height: calc(100vh - 72px); }
    头（chat-head）和输入框（composer）始终钉在面板上下两端。 */
 .chat-panel { min-width: 0; min-height: 0; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; background: rgba(255,255,253,.64); }
 .chat-head { padding: 24px 34px 18px; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid #e6e2d8; }.chat-head h2 { margin: 5px 0 0; font-size: 18px; }.session-meta { display: flex; align-items: center; gap: 14px; }.timer { font: 600 18px ui-monospace, monospace; color: #173f36; }
-.messages { padding: 32px max(28px, 8vw); overflow-y: auto; overscroll-behavior: contain; }.welcome { max-width: 550px; margin: 10vh auto 0; text-align: center; }.welcome-orb { width: 76px; height: 76px; margin: auto; display: grid; place-items: center; border-radius: 50%; background: #173f36; color: #f7d77e; font: 32px Georgia, serif; box-shadow: 0 18px 45px #173f3630; }.welcome h2 { margin: 24px 0 10px; font-family: Georgia, "STSong", serif; font-size: 27px; }.welcome p { color: #7b8581; line-height: 1.8; }
+.messages { padding: 32px max(28px, 8vw); overflow-y: auto; overscroll-behavior: contain; }
+.messages-shell { position: relative; min-height: 0; display: flex; }
+.messages-shell .messages { flex: 1; min-width: 0; }
+/* 回到开头：叠在消息区右下角，滚动超过一屏才出现 */
+.back-to-top { position: absolute; right: 24px; bottom: 18px; z-index: 2; width: 36px; height: 36px; display: grid; place-items: center; padding: 0; border: 1px solid #dfddd5; border-radius: 50%; background: #fff; color: #6b7671; box-shadow: 0 7px 24px #24332b1a; cursor: pointer; transition: .15s ease; }
+.back-to-top:hover { border-color: #c8dcd4; background: #f3f8f5; color: #173f36; }
+.back-to-top svg { width: 16px; height: 16px; fill: currentColor; }.welcome { max-width: 550px; margin: 10vh auto 0; text-align: center; }.welcome-orb { width: 76px; height: 76px; margin: auto; display: grid; place-items: center; border-radius: 50%; background: #173f36; color: #f7d77e; font: 32px Georgia, serif; box-shadow: 0 18px 45px #173f3630; }.welcome h2 { margin: 24px 0 10px; font-family: Georgia, "STSong", serif; font-size: 27px; }.welcome p { color: #7b8581; line-height: 1.8; }
 .message { max-width: 800px; margin: 0 auto 24px; display: flex; gap: 12px; }.message.user { flex-direction: row-reverse; }.avatar { flex: 0 0 34px; height: 34px; display: grid; place-items: center; border-radius: 10px; background: #e5e8df; color: #53605b; font-size: 11px; font-weight: 800; }.assistant .avatar { background: #173f36; color: #f6d679; }.bubble { max-width: 78%; padding: 15px 18px; border: 1px solid #dfddd5; border-radius: 4px 16px 16px; background: #fff; box-shadow: 0 7px 24px #24332b0b; }.user .bubble { border: none; border-radius: 16px 4px 16px 16px; background: #173f36; color: white; }.evaluation .bubble { border-color: #e4c276; background: #fffaf0; }
 .notice .bubble { border-color: #e3cfa4; background: #fdf7ea; }.notice .message-label { color: #9a7326; }
 .answer .bubble { border-color: #c8dcd4; background: #f3f8f5; }.answer .message-text, .summary .message-text { white-space: normal; }.summary .message-text p { margin: 0; }.summary .bubble { border-color: #c8dcd4; background: #f3f8f5; }.answer .message-text p { margin: 0 0 8px; }.answer .message-text p:last-child { margin-bottom: 0; }.answer .message-text ol, .answer .message-text ul { margin: 0 0 8px; padding-left: 22px; }.answer .message-text ol:last-child, .answer .message-text ul:last-child { margin-bottom: 0; }.answer .message-text li { margin-bottom: 3px; }.answer .message-text code { padding: 1px 5px; border-radius: 4px; background: #e4ece8; font-family: ui-monospace, monospace; font-size: 12px; }.message-label { display: block; margin-bottom: 8px; color: #a06d16; font-size: 10px; font-weight: 800; letter-spacing: .12em; }.message-text { white-space: pre-wrap; line-height: 1.72; }
@@ -62,15 +68,59 @@ main { height: calc(100vh - 72px); }
 .real-body { width: 100%; }
 .history-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 16px; }.history-card { padding: 22px; border: 1px solid #dedbd1; border-radius: 16px; background: #fffefa; transition: .2s ease; cursor: pointer; }.history-card:hover { transform: translateY(-3px); box-shadow: 0 14px 36px #24332b14; }.history-top { display: flex; justify-content: space-between; align-items: center; color: #89918e; font-size: 11px; }.history-top-right { display: flex; align-items: center; gap: 8px; }
 /* 卡片上的删除入口：平时低调，悬停才显红，避免误触 */
-.card-delete-wrap { display: inline-flex; }.card-delete { padding: 2px 8px; border: 1px solid transparent; border-radius: 999px; background: transparent; color: #a8a29a; font: inherit; font-size: 11px; cursor: pointer; transition: .15s ease; }.card-delete:hover { border-color: #e8c4c4; background: #fdf2f2; color: #b3261e; }.card-delete:disabled { opacity: .5; cursor: default; }.history-card h3 { margin: 22px 0 6px; }.history-card p { min-height: 36px; color: #79827f; }.history-card strong { color: #a06d16; font-size: 12px; }
-.detail-page { max-width: 1050px; margin: auto; }
+.card-delete-wrap { display: inline-flex; }.card-delete { padding: 2px 8px; border: 1px solid transparent; border-radius: 999px; background: transparent; color: #a8a29a; font: inherit; font-size: 11px; cursor: pointer; transition: .15s ease; }.card-delete:hover { border-color: #e8c4c4; background: #fdf2f2; color: #b3261e; }.card-delete:disabled { opacity: .5; cursor: default; }.history-card h3 { margin: 20px 0 8px; color: #1f2b27; font-size: 16px; line-height: 1.55; }.history-card p { min-height: 0; margin: 0 0 10px; color: #6b7671; font-size: 13px; line-height: 1.6; }.history-card strong { color: #a06d16; font-size: 12px; }
+/* 进行中的场次给一个继续入口，和统计信息拉开一点距离 */
+.history-continue { margin-top: 14px; }
+/* 复盘以阅读为主：收窄到一屏舒适行宽，避免长句横跨整页 */
+.detail-page { max-width: 940px; margin: auto; }
 .attempt-head { display: flex; align-items: center; gap: 12px; margin-bottom: 2px; }.attempt-unfiled { color: #a8a29a; font-size: 11px; }.attempt-links { margin-left: auto; display: flex; align-items: center; gap: 14px; }
-.review-summary { margin: 0 0 22px; padding: 20px 24px; border: 1px solid #e4c276; border-radius: 16px; background: #fffaf0; }.review-summary .summary-body { margin-top: 8px; color: #3c4642; line-height: 1.9; }.review-summary .summary-body p { margin: 0; }.review-summary .summary-body strong { color: #173f36; }.detail-hero { margin: 25px 0 30px; padding: 30px; display: flex; justify-content: space-between; border-radius: 20px; background: #173f36; color: white; }.detail-hero h1 { margin-bottom: 4px; }.detail-hero p { color: #b8cbc5; }.detail-hero .hero-jd { margin-top: 4px; color: #f6d679; font-size: 12px; }
+.review-summary { margin: 0 0 22px; padding: 20px 24px; border: 1px solid #e4c276; border-radius: 16px; background: #fffaf0; }.review-summary .summary-body { max-width: 72ch; margin-top: 10px; color: #3f4a46; font-size: 14px; line-height: 1.9; }.review-summary .summary-body p { margin: 0 0 8px; }.review-summary .summary-body p:last-child { margin-bottom: 0; }.review-summary .summary-body strong { color: #173f36; }.detail-hero { margin: 25px 0 30px; padding: 30px; display: flex; justify-content: space-between; border-radius: 20px; background: #173f36; color: white; }.detail-hero h1 { margin-bottom: 4px; }.detail-hero p { color: #b8cbc5; }.detail-hero .hero-jd { margin-top: 4px; color: #f6d679; font-size: 12px; }
 /* 计数用与 hero 同一套配色（深青底 + 金色点缀），别用 naive-ui 默认 Tag 的白底 */
 .hero-stat { flex: none; align-self: center; padding: 6px 14px; border-radius: 999px; border: 1px solid #f6d67952; background: #f6d6791f; color: #f6d679; font-size: 12px; font-weight: 600; white-space: nowrap; }
 /* 详情页 hero 右侧：统计 + 删除入口（深青底，沿用金色点缀） */
-.hero-actions { flex: none; display: flex; flex-direction: column; align-items: flex-end; gap: 10px; }.hero-delete { padding: 6px 14px; border-radius: 999px; border: 1px solid #f6d67952; background: transparent; color: #f6d679; font: inherit; font-size: 12px; cursor: pointer; white-space: nowrap; transition: .15s ease; }.hero-delete:hover { background: #f6d6791f; }.hero-delete:disabled { opacity: .5; cursor: default; }.attempts { display: grid; gap: 16px; }.attempt-card { display: grid; grid-template-columns: 90px 1fr; gap: 22px; padding: 26px; border: 1px solid #dedbd1; border-radius: 16px; background: #fffefa; }.score { color: #b17c25; font: 42px Georgia, serif; }.score small { font-size: 12px; }.attempt-card h3 { margin: 5px 0 20px; }.attempt-card h4 { margin: 15px 0 5px; font-size: 12px; }
-.attempt-comment { color: #56615d; line-height: 1.7; }.attempt-comment p { margin: 0 0 6px; }.attempt-comment p:last-child { margin-bottom: 0; }.attempt-comment ol, .attempt-comment ul { margin: 0 0 6px; padding-left: 22px; }.attempt-comment li { margin-bottom: 2px; }.attempt-comment code { padding: 1px 5px; border-radius: 4px; background: #e8e5da; font-family: ui-monospace, monospace; font-size: 12px; }.attempt-card p { margin: 0; color: #56615d; line-height: 1.7; white-space: pre-wrap; }
+.hero-actions { flex: none; display: flex; flex-direction: column; align-items: flex-end; gap: 10px; }.hero-delete { padding: 6px 14px; border-radius: 999px; border: 1px solid #f6d67952; background: transparent; color: #f6d679; font: inherit; font-size: 12px; cursor: pointer; white-space: nowrap; transition: .15s ease; }.hero-delete:hover { background: #f6d6791f; }.hero-delete:disabled { opacity: .5; cursor: default; }.attempts { display: grid; gap: 16px; }.attempt-card { display: grid; grid-template-columns: 90px 1fr; gap: 22px; padding: 26px; border: 1px solid #dedbd1; border-radius: 16px; background: #fffefa; }.score { color: #b17c25; font: 42px Georgia, serif; }.score small { font-size: 12px; }.attempt-card h3 { margin: 4px 0 18px; color: #1f2b27; font-size: 17px; line-height: 1.6; }.attempt-card h4 { margin: 15px 0 6px; color: #7a837f; font-size: 12px; letter-spacing: .04em; }
+/* AI 正文统一排版：14px + 1.85 行高，段落、列表、代码之间留出呼吸感 */
+.attempt-comment { max-width: 72ch; color: #3f4a46; font-size: 14px; line-height: 1.85; }
+.attempt-comment p { margin: 0 0 10px; }
+.attempt-comment p:last-child { margin-bottom: 0; }
+.attempt-comment ol, .attempt-comment ul { margin: 0 0 10px; padding-left: 24px; }
+.attempt-comment li { margin-bottom: 5px; }
+.attempt-comment li:last-child { margin-bottom: 0; }
+.attempt-comment strong { color: #173f36; }
+.attempt-comment code { padding: 1px 5px; border-radius: 4px; background: #e8e5da; font-family: ui-monospace, monospace; font-size: 12.5px; }
+.attempt-comment pre { margin: 0 0 10px; padding: 12px 14px; border-radius: 8px; background: #f0ede4; overflow-x: auto; line-height: 1.7; }
+.attempt-comment pre code { padding: 0; background: none; font-size: 12.5px; }
+.attempt-comment table { width: 100%; margin: 0 0 10px; border-collapse: collapse; font-size: 13px; }
+.attempt-comment th, .attempt-comment td { padding: 6px 10px; border: 1px solid #e6e2d8; text-align: left; }
+.attempt-comment th { background: #f5f3ec; color: #48534f; }
+.attempt-card p { color: #3f4a46; line-height: 1.8; }
+/* 标准答案前置高亮：复盘先看答案，再对照自己的回答和点评 */
+.answer-panel { margin: 0 0 14px; padding: 14px 18px; border: 1px solid #ebd9a8; border-left: 3px solid #d9a94a; border-radius: 10px; background: #fffaf0; }
+.answer-panel h4 { margin: 0 0 8px; color: #8a6a1f; font-size: 12px; letter-spacing: .04em; }
+.answer-panel .attempt-comment { color: #3c4642; font-size: 14px; line-height: 1.85; }
+.reply-panel { margin: 0 0 12px; padding: 12px 18px; border-radius: 10px; background: #f5f3ec; }
+.reply-panel h4 { margin: 0 0 6px; color: #7a837f; font-size: 12px; letter-spacing: .04em; }
+.reply-panel p { margin: 0; color: #3f4a46; font-size: 14px; line-height: 1.8; white-space: pre-wrap; }
+/* 复盘里的标签比聊天流稍大一点，10px 在长文里太难认 */
+.attempt-card .message-label { font-size: 11px; letter-spacing: .08em; }
+/* 复盘卡片内的折叠块：点评与追问共用一套，默认收起时也保留一行可点的标题 */
+.fold { margin-top: 14px; }
+.fold-summary { display: flex; align-items: center; gap: 6px; padding: 4px 0; color: #173f36; font-size: 13px; font-weight: 600; letter-spacing: .03em; cursor: pointer; list-style: none; }
+.fold-summary:hover { color: #a06d16; }
+.fold-summary::-webkit-details-marker { display: none; }
+.fold-summary::before { content: "▸"; color: #a06d16; }
+.fold[open] > .fold-summary::before { content: "▾"; }
+.fold > .attempt-comment { margin-top: 8px; }
+/* 追问：不打分也不归档，挂在发生时的题目下；
+   两层折叠——外层列出全部问题，点开某条再看回应 */
+.followup-list { display: grid; margin-top: 12px; }
+.followup-item { margin-top: 0; padding: 0; border-top: 1px solid #ece8dd; }
+.followup-item:first-child { border-top: 0; }
+.followup-summary { align-items: flex-start; padding: 12px 0; font-weight: 500; line-height: 1.7; }
+.followup-label { flex: none; color: #a06d16; font-size: 11px; font-weight: 600; letter-spacing: .08em; }
+.followup-question { flex: 1; color: #173f36; }
+.followup-reply { padding: 2px 0 12px 18px; }
+.followup-reply .message-label { display: block; margin-bottom: 6px; }
 .preview-body { max-height: 65vh; padding: 18px 22px; overflow: auto; border-radius: 10px; background: #fffefa; color: #3c4642; font-size: 13px; line-height: 1.8; }
 .preview-body h1 { margin: 0 0 10px; font-size: 18px; }.preview-body h2 { margin: 18px 0 8px; padding-top: 12px; border-top: 1px solid #f0ede4; font-size: 15px; }.preview-body h3 { margin: 14px 0 6px; font-size: 14px; }
 .preview-body p { margin: 0 0 8px; }.preview-body ul, .preview-body ol { margin: 0 0 8px; padding-left: 22px; }.preview-body li { margin-bottom: 3px; }.preview-body strong { color: #173f36; }
