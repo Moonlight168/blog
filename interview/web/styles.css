@@ -328,11 +328,12 @@ main { height: calc(100vh - 72px); height: calc(100dvh - 72px); }
   /* 页面本身不再滚动：滚动交给 .page / .workspace，避免底部空白还能上下拖 */
   html, body { height: 100%; overflow: hidden; }
   .shell { display: flex; flex-direction: column; height: 100dvh; min-height: 0; }
-  .topbar { flex: none; height: auto; min-height: 56px; padding: 8px 12px; flex-wrap: wrap; row-gap: 6px; position: static; background: #f7f6f0; backdrop-filter: none; }
+  .topbar { flex: none; height: auto; min-height: 56px; padding: 8px 12px; flex-wrap: nowrap; position: static; background: #f7f6f0; backdrop-filter: none; }
   .brand { flex: none; }
   .brand strong { font-size: 15px; }
-  /* 导航换行铺满第二行，不再横向滚动（滚动容器 + sticky 会在部分内核里吞点击） */
-  nav { width: 100%; flex: 1 0 100%; flex-wrap: wrap; gap: 4px; justify-content: flex-start; overflow: visible; }
+  /* 导航保持一行，放不下就横向滚动；不要 sticky/backdrop，避免部分内核吞点击 */
+  nav { flex: 1; min-width: 0; flex-wrap: nowrap; gap: 4px; justify-content: flex-start; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+  nav::-webkit-scrollbar { display: none; }
   nav a { flex: 0 0 auto; padding: 6px 9px; font-size: 13px; white-space: nowrap; }
 
   main { flex: 1; min-height: 0; height: auto; }
@@ -343,15 +344,16 @@ main { height: calc(100vh - 72px); height: calc(100dvh - 72px); }
   .chat-panel { order: 1; flex: none; height: 100%; min-height: 0; }
   .config-panel { order: 2; flex: none; max-height: none; padding: 18px 14px 28px; border-right: 0; border-top: 1px solid #ddd9cc; border-bottom: 0; }
 
-  /* 自我介绍：预览多给高度，对话压短 */
-  .si-body { grid-template-rows: minmax(0, 1fr) 240px; }
+  /* 自我介绍：预览与对话按 2:1 分高度 */
+  .si-body { grid-template-rows: minmax(0, 2fr) minmax(0, 1fr); }
   /* 输入框和发送按钮排一行，像聊天软件那样，不要越写越高 */
   .si-chat-box { padding: 10px 10px 8px; flex-direction: row; align-items: flex-end; }
   .si-chat-box > .n-input { flex: 1; min-width: 0; }
 
   /* 简历编辑器：禁止分栏宽度溢出，上下两栏按主体高度分配 */
   .re-body { overflow: hidden; }
-  .re-body .n-split, .re-body .n-split-pane-1, .re-body .n-split-pane-2 { width: 100% !important; left: 0 !important; }
+  .re-body .n-split, .re-body .n-split-pane-1, .re-body .n-split-pane-2 { width: 100% !important; left: 0 !important; max-width: 100%; }
+  .re-pane, .re-pane-slot { min-width: 0; max-width: 100%; overflow-x: hidden; }
   .re-pane .n-pdf, .re-pdf { max-width: 100%; }
   .resume-editor .re-toolbar { margin-bottom: 8px; }
   .si-path { font-size: 11px; }
@@ -373,7 +375,10 @@ main { height: calc(100vh - 72px); height: calc(100dvh - 72px); }
   .retrieval-actions { flex-wrap: wrap; }
   .fused-list li { padding: 12px; }
 
-  /* 聊天区：按钮多了要能换行，底部说明在手机上换成上下两行 */
+  /* 聊天区：表头压紧，按钮多了要能换行，底部说明在手机上换成上下两行 */
+  .chat-head { padding: 10px 14px 8px; }
+  .chat-head h2 { margin-top: 2px; font-size: 16px; }
+  .timer { font-size: 15px; }
   .messages { padding: 18px 14px; }
   .message { margin-bottom: 16px; }
   .bubble { max-width: 86%; padding: 12px 14px; font-size: 14px; }

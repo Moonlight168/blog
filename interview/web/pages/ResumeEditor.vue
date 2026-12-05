@@ -316,11 +316,11 @@ const bodyHeight = ref(0);
 const previewSize = ref(`${MIN_PREVIEW}px`);
 const dragging = ref(false);
 /** 手机上左右分栏放不下，改成上下分栏（预览在上、对话在下） */
-const narrow = ref(false);
-let narrowQuery: MediaQueryList | undefined;
+const narrowQuery = typeof window !== "undefined" ? window.matchMedia("(max-width: 850px)") : undefined;
+const narrow = ref(narrowQuery?.matches ?? false);
 const syncNarrow = () => { narrow.value = narrowQuery?.matches ?? false; };
 const splitDirection = computed(() => (narrow.value ? "vertical" : "horizontal"));
-const splitSize = computed(() => (narrow.value ? `${Math.round((bodyHeight.value || window.innerHeight) * 0.56)}px` : previewSize.value));
+const splitSize = computed(() => (narrow.value ? `${Math.round((bodyHeight.value || window.innerHeight) * 0.66)}px` : previewSize.value));
 const splitMin = computed(() => (narrow.value ? "160px" : `${MIN_PREVIEW}px`));
 const splitMax = computed(() => (narrow.value ? `${Math.max(200, bodyHeight.value - 160)}px` : `${maxPreview.value}px`));
 
@@ -352,9 +352,8 @@ function onDragEnd() {
 
 let observer: ResizeObserver | undefined;
 onMounted(() => {
-  narrowQuery = window.matchMedia("(max-width: 850px)");
   syncNarrow();
-  narrowQuery.addEventListener("change", syncNarrow);
+  narrowQuery?.addEventListener("change", syncNarrow);
   syncContainer();
   observer = new ResizeObserver(syncContainer);
   if (bodyEl.value) observer.observe(bodyEl.value);
@@ -408,6 +407,7 @@ onMounted(async () => {
 
     <div ref="bodyEl" class="re-body">
       <n-split
+        :key="splitDirection"
         :direction="splitDirection"
         :size="splitSize"
         :min="splitMin"
