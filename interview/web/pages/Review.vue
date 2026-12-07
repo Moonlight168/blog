@@ -129,13 +129,13 @@ function historyLink(url: string | null) {
     </div>
 
     <div class="review-bar">
-      <n-select v-model:value="series" :options="topics.map(t => ({ label: t.name, value: t.name }))" @update:value="changeSeries" />
-      <n-select v-model:value="chapterPath" filterable :options="chapters.map(c => ({ label: c.name, value: c.path }))" />
+      <n-select v-model:value="series" :loading="pageLoading" :options="topics.map(t => ({ label: t.name, value: t.name }))" @update:value="changeSeries" />
+      <n-select v-model:value="chapterPath" :loading="pageLoading" filterable :options="chapters.map(c => ({ label: c.name, value: c.path }))" />
       <n-input-number v-model:value="count" :min="1" :max="50" />
       <n-button type="primary" :loading="loading" @click="draw">抽题</n-button>
     </div>
 
-    <n-spin :show="loading || pageLoading">
+    <n-spin :show="loading">
       <div v-if="questions.length" class="review-list">
         <article v-for="(question, index) in questions" :key="question.id" class="review-card">
           <header class="review-head">
@@ -166,7 +166,7 @@ function historyLink(url: string | null) {
           <div v-if="answerOpenIds.includes(question.id)" class="review-answer" v-html="renderMarkdown(question.answer)" />
         </article>
       </div>
-      <n-empty v-else-if="!loading && !pageLoading" description="选好章节后点「抽题」" />
+      <n-empty v-else-if="!loading" description="选好章节后点「抽题」" />
     </n-spin>
   </section>
 </template>

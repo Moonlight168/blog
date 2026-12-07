@@ -12,6 +12,59 @@
     <link rel="icon" href="/icons/icon-192.png" />
     <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
     <title>面试演练台</title>
+    <style>
+      /* 启动页：资源加载期间先占住屏幕，避免白屏 */
+      #splash {
+        position: fixed;
+        inset: 0;
+        z-index: 9999;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 18px;
+        background: #f6f5ef;
+        color: #173f36;
+        font-family: "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+        transition: opacity .35s ease, visibility .35s ease;
+      }
+      #splash.splash-hide { opacity: 0; visibility: hidden; }
+      .splash-mark {
+        width: 76px;
+        height: 76px;
+        display: grid;
+        place-items: center;
+        border-radius: 20px;
+        background: #173f36;
+        color: #f6f5ef;
+        font-size: 38px;
+        font-weight: 800;
+        box-shadow: 0 14px 30px rgba(23, 63, 54, .22);
+        animation: splash-breathe 1.8s ease-in-out infinite;
+      }
+      .splash-name { font-size: 17px; font-weight: 700; letter-spacing: .08em; }
+      .splash-bar { width: 128px; height: 3px; border-radius: 999px; background: #e3e0d6; overflow: hidden; }
+      .splash-bar span {
+        display: block;
+        width: 40%;
+        height: 100%;
+        border-radius: inherit;
+        background: #173f36;
+        animation: splash-run 1.15s ease-in-out infinite;
+      }
+      .splash-tip { margin: 0; font-size: 12px; color: #8a938f; letter-spacing: .04em; }
+      @keyframes splash-breathe { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.05); } }
+      @keyframes splash-run { 0% { transform: translateX(-100%); } 100% { transform: translateX(350%); } }
+    </style>
   </head>
-  <body><div id="app"></div><script type="module" src="/web/main.ts"></script></body>
+  <body>
+    <div id="app"></div>
+    <div id="splash" aria-hidden="true">
+      <div class="splash-mark">面</div>
+      <div class="splash-name">面试演练台</div>
+      <div class="splash-bar"><span></span></div>
+      <p class="splash-tip">正在准备演练环境…</p>
+    </div>
+    <script type="module" src="/web/main.ts"></script>
+  </body>
 </html>
