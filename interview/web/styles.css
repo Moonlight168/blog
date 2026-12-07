@@ -90,6 +90,18 @@ main { height: calc(100vh - 72px); }
 .score-skip { color: #a8a29a; font-size: 30px; }
 .score-skip small { display: block; margin-top: 2px; font-size: 11px; color: #a8a29a; font-weight: 400; }
 .attempt-skip { padding: 1px 9px; border-radius: 999px; background: #f0ede4; color: #8a7a52; font-size: 11px; font-weight: 700; white-space: nowrap; }
+/* loading 时让转圈盖住按钮文字并居中：naive-ui 默认是文字左边多一个图标，按钮会被撑宽 */
+.n-button.btn-loading { position: relative; --n-text-color: transparent; }
+.n-button.btn-loading .n-button__icon {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  margin: 0;
+  transform: translate(-50%, -50%);
+  color: #173f36;
+}
+.n-button.n-button--primary-type.btn-loading .n-button__icon,
+.n-button.n-button--warning-type.btn-loading .n-button__icon { color: #fff; }
 /* AI 正文统一排版：14px + 1.85 行高，段落、列表、代码之间留出呼吸感 */
 .attempt-comment { max-width: 72ch; color: #3f4a46; font-size: 14px; line-height: 1.85; }
 .attempt-comment p { margin: 0 0 10px; }

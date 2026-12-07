@@ -13,6 +13,8 @@ const toast = useMessage();
 // 模型输出一律按 markdown 渲染（含中文紧贴加粗的处理，见 web/markdown.ts）
 const loading = ref(true);
 const sending = ref(false);
+/** 哪个按钮触发的请求：加载动画要回自己那个按钮，不能都挂在「发送」上 */
+const pendingAction = ref<"" | "next" | "end" | "reveal" | "send">("");
 const aiStage = ref("");
 const activeRequest = ref<AbortController | null>(null);
 const resumeDir = ref("");
@@ -832,10 +834,15 @@ async function send(value = draft.value) {
   if (!content) return;
   const previous = draft.value;
   draft.value = "";
-  await submit({ content }, () => {
-    // 等待期间可能已经输入下一条消息，取消或失败时不能覆盖它。
-    if (!draft.value) draft.value = previous;
-  });
+  pendingAction.value = "send";
+  try {
+    await submit({ content }, () => {
+      // 等待期间可能已经输入下一条消息，取消或失败时不能覆盖它。
+      if (!draft.value) draft.value = previous;
+    });
+  } finally {
+    pendingAction.value = "";
+  }
 }
 
 /** 「下一题」「结束」「查看答案」是明确动作，直接告诉服务端，不经过模型判断。 */
@@ -846,7 +853,12 @@ async function act(action: "next" | "end" | "reveal") {
   holdingVoice.value = false;
   holdCancelArmed.value = false;
   if (action === "next") draft.value = "";
-  return submit({ action });
+  pendingAction.value = action;
+  try {
+    return await submit({ action });
+  } finally {
+    pendingAction.value = "";
+  }
 }
 
 /** 暂停 / 继续：服务端只改状态与暂停计时，不调用模型。 */
@@ -1045,12 +1057,12 @@ onBeforeUnmount(() => { window.clearInterval(timer); activeRequest.value?.abort(
               @pointercancel="onVoiceRelease"
               @contextmenu.prevent
             >{{ voiceHint ? "松开结束" : "按住说话" }}</button>
-            <n-button :disabled="!session || finished || sending" :loading="pausing" @click="togglePause">{{ paused ? '继续' : '暂停' }}</n-button>
+            <n-button :class="{ 'btn-loading': pausing }" :disabled="!session || finished || sending" :loading="pausing" @click="togglePause">{{ paused ? '继续' : '暂停' }}</n-button>
             <n-button :disabled="!active || sending || pausing" @click="endConfirmOpen = true">结束</n-button>
-            <n-button :disabled="!active || sending || pausing || !session?.currentQuestion || Boolean(session.currentQuestion?.revealed)" @click="act('reveal')">查看答案</n-button>
-            <n-button :disabled="!active || sending || pausing" @click="act('next')">下一题</n-button>
+            <n-button :class="{ 'btn-loading': pendingAction === 'reveal' }" :disabled="!active || sending || pausing || !session?.currentQuestion || Boolean(session.currentQuestion?.revealed)" :loading="pendingAction === 'reveal'" @click="act('reveal')">查看答案</n-button>
+            <n-button :class="{ 'btn-loading': pendingAction === 'next' }" :disabled="!active || sending || pausing" :loading="pendingAction === 'next'" @click="act('next')">下一题</n-button>
             <n-button v-if="activeRequest" type="warning" :disabled="activeRequest.signal.aborted" @click="activeRequest?.abort()">停止生成</n-button>
-            <n-button v-else type="primary" :disabled="!session || paused || !draft.trim() || pausing" :loading="sending" @click="send()">发送</n-button>
+            <n-button v-else type="primary" :class="{ 'btn-loading': pendingAction === 'send' }" :disabled="!session || paused || !draft.trim() || pausing" :loading="pendingAction === 'send'" @click="send()">发送</n-button>
           </div>
         </div>
       </div>
@@ -1090,8 +1102,8 @@ onBeforeUnmount(() => { window.clearInterval(timer); activeRequest.value?.abort(
       </div>
       <template #action>
         <n-button :disabled="sending || discarding" @click="endConfirmOpen = false">取消</n-button>
-        <n-button type="warning" :disabled="sending || discarding" :loading="discarding" @click="endAndDiscard">不保存结束</n-button>
-        <n-button type="primary" :disabled="discarding" :loading="sending" @click="endAndSave">保存并结束</n-button>
+        <n-button type="warning" :class="{ 'btn-loading': discarding }" :disabled="sending || discarding" :loading="discarding" @click="endAndDiscard">不保存结束</n-button>
+        <n-button type="primary" :class="{ 'btn-loading': sending }" :disabled="discarding" :loading="sending" @click="endAndSave">保存并结束</n-button>
       </template>
     </n-modal>
   </div>
