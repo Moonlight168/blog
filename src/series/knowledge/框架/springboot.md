@@ -176,3 +176,19 @@ order: 5
    - 自动配置类不该被组件扫描到，只能通过 imports 文件注册
 
 → [回答历史](/private/series/答题历史/%E6%A1%86%E6%9E%B6/springboot-%E7%AD%94%E9%A2%98%E8%AE%B0%E5%BD%95.md#spring-boot-的自动装配是怎么生效的-自己写一个-starter-要怎么做才能被别人引入即用)
+
+## Spring Boot 的自动装配是怎么实现的，@SpringBootApplication 里哪些注解在起作用？
+
+**锚点**：`组合注解入口 + SPI 加载配置类 + 条件装配生效`
+1. **组合注解**：@SpringBootApplication 是三个注解的组合
+   - 由 @SpringBootConfiguration、@EnableAutoConfiguration、@ComponentScan 组成
+2. **配置类扫描**：@ComponentScan 扫描启动类所在包及子包
+   - 所以 Controller、Service 要放在启动类的同级或下级包
+3. **自动装配入口**：@EnableAutoConfiguration 靠 @Import 导入选择器
+   - 选择器读取 META-INF 下的 spring.factories（新版本为 AutoConfiguration.imports）
+4. **条件过滤**：每个自动配置类上都有 @Conditional 系列注解
+   - 比如 @ConditionalOnClass、@ConditionalOnMissingBean，条件不满足就不加载
+5. **典型场景**：自己写 Starter 就是提供自动配置类加配置文件
+   - 用 @ConditionalOnMissingBean 让用户的 Bean 能覆盖默认配置
+
+→ [回答历史](/private/series/答题历史/%E6%A1%86%E6%9E%B6/springboot-%E7%AD%94%E9%A2%98%E8%AE%B0%E5%BD%95.md#spring-boot-的自动装配是怎么实现的-springbootapplication-里哪些注解在起作用)
