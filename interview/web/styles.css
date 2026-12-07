@@ -86,6 +86,10 @@ main { height: calc(100vh - 72px); }
 .hero-stat { flex: none; align-self: center; padding: 6px 14px; border-radius: 999px; border: 1px solid #f6d67952; background: #f6d6791f; color: #f6d679; font-size: 12px; font-weight: 600; white-space: nowrap; }
 /* 详情页 hero 右侧：统计 + 删除入口（深青底，沿用金色点缀） */
 .hero-actions { flex: none; display: flex; flex-direction: column; align-items: flex-end; gap: 10px; }.hero-delete { padding: 6px 14px; border-radius: 999px; border: 1px solid #f6d67952; background: transparent; color: #f6d679; font: inherit; font-size: 12px; cursor: pointer; white-space: nowrap; transition: .15s ease; }.hero-delete:hover { background: #f6d6791f; }.hero-delete:disabled { opacity: .5; cursor: default; }.attempts { display: flex; flex-direction: column; gap: 16px; }.attempt-card { display: grid; grid-template-columns: 90px 1fr; gap: 22px; padding: 26px; border: 1px solid #dedbd1; border-radius: 16px; background: #fffefa; }.score { color: #b17c25; font: 42px Georgia, serif; }.score small { font-size: 12px; }.attempt-card h3 { margin: 4px 0 18px; color: #1f2b27; font-size: 17px; line-height: 1.6; }.attempt-card h4 { margin: 15px 0 6px; color: #7a837f; font-size: 12px; letter-spacing: .04em; }
+/* 直接查看答案的题：分数位显示 —，头部挂「参考答案 · 未作答」 */
+.score-skip { color: #a8a29a; font-size: 30px; }
+.score-skip small { display: block; margin-top: 2px; font-size: 11px; color: #a8a29a; font-weight: 400; }
+.attempt-skip { padding: 1px 9px; border-radius: 999px; background: #f0ede4; color: #8a7a52; font-size: 11px; font-weight: 700; white-space: nowrap; }
 /* AI 正文统一排版：14px + 1.85 行高，段落、列表、代码之间留出呼吸感 */
 .attempt-comment { max-width: 72ch; color: #3f4a46; font-size: 14px; line-height: 1.85; }
 .attempt-comment p { margin: 0 0 10px; }

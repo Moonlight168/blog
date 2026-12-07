@@ -1,5 +1,6 @@
 import { focusPayload } from "./plan.ts";
 import { expired } from "./timer.ts";
+import { normalizeTitle } from "../question/text.ts";
 import { EVENT } from "../../../shared/events.ts";
 import type { Message, Session } from "../../../shared/types.ts";
 
@@ -39,6 +40,10 @@ export async function handleInterviewMessage({ session, text, piAgent, agent, ar
   const input = text.trim();
   if (NEXT_RE.test(input)) return advanceInterview({ session, ending: false, agent, listAttempts });
   if (END_RE.test(input)) return advanceInterview({ session, ending: true, agent, listAttempts });
+  // 本题已经直接看过答案：之后的输入只当追问答疑，不再评分
+  if ((session.currentQuestion as any)?.revealed) {
+    return handleInterviewFollowup({ session, text: input, piAgent, agent, onEvent, signal });
+  }
 
   // 追问回答先攒着：等原话整理完、用户气泡更新后再吐出来，避免答案先于问题出现
   const pendingDrafts: any[] = [];
@@ -116,6 +121,34 @@ export async function handleInterviewFollowup({ session, text, piAgent, agent, o
   onEvent?.({ type: EVENT.user, content: userText });
   pendingDrafts.forEach((event) => onEvent?.(event));
   return { session, userText, messages: [{ role: "assistant" as const, kind: "followup", content: reply }] };
+}
+
+/**
+ * 直接查看当前题的答案：只把标准答案展示出来，不评分、不写知识库。
+ * 历史里留一条 revealed 记录，列表和详情据此显示「不计分」。
+ */
+export function revealAnswer({ session, db }: { session: Session; db: any }): TurnResult {
+  const question = session.currentQuestion;
+  if (!question) throw new Error("当前没有题目，无法查看答案");
+  const title = String(question.title ?? question.prompt ?? "").trim();
+  const seen = db.prepare("SELECT id FROM attempts WHERE session_id=? AND question_title=? AND revealed=1").get(session.id, title);
+  if (!seen) {
+    // 题目可能已经在题库索引里：挂上 id 与源文件，历史详情才能跳到知识库
+    const indexed = db.prepare("SELECT id, source_path FROM questions WHERE normalized_title=?").get(normalizeTitle(title));
+    db.prepare("INSERT INTO attempts(session_id,question_title,raw_answer,evaluation,created_at,attempt_key,standard_answer,question_id,source_path,revealed) VALUES(?,?,?,?,?,?,?,?,?,1)")
+      .run(
+        session.id, title, "",
+        JSON.stringify({ score: null, comment: "直接查看答案，本题不计入评分", revealed: true }),
+        new Date().toISOString(), null, String(question.standardAnswer ?? ""),
+        String(indexed?.id ?? ""), String(indexed?.source_path ?? ""),
+      );
+  }
+  (question as any).revealed = true;
+  session.currentQuestion = question;
+  return {
+    session,
+    messages: [{ role: "assistant" as const, kind: "answer", content: String(question.standardAnswer ?? "") || "（这道题暂无标准答案）" }],
+  };
 }
 
 export async function advanceInterview({ session, ending, agent, listAttempts }: any): Promise<TurnResult> {

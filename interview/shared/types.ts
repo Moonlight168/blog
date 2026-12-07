@@ -92,6 +92,8 @@ export interface Attempt {
   evaluation: Evaluation | null;
   standardAnswer?: string;
   createdAt?: string;
+  /** 直接查看答案：只留历史记录，不计分、不归档 */
+  revealed?: boolean;
   /** 归档后的落点：知识库正文里的锚点链接，以及私有答题记录的位置 */
   historyUrl?: string | null;
   sourcePath?: string | null;
@@ -153,6 +155,7 @@ export interface AttemptRow {
   created_at: string;
   attempt_key: string | null;
   standard_answer: string;
+  revealed: number;
 }
 
 export interface QuestionRow {

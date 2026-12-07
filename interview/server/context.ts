@@ -98,7 +98,7 @@ export async function withArchiveLock<T>(run: () => Promise<T>): Promise<T> {
 }
 
 export function listAttempts(sessionId: string): Array<{ title: string; score: number; comment: string }> {
-  return db.prepare("SELECT question_title AS title, evaluation FROM attempts WHERE session_id=? ORDER BY id").all(sessionId)
+  return db.prepare("SELECT question_title AS title, evaluation FROM attempts WHERE session_id=? AND revealed=0 ORDER BY id").all(sessionId)
     .map((row) => {
       try {
         const evaluation = JSON.parse(String(row.evaluation)) as Evaluation;
@@ -131,9 +131,11 @@ export function attemptStats(sessionIds: Set<string>) {
   const stats = new Map<string, { questions: Set<string>; archived: Set<string>; scores: number[] }>();
   if (!sessionIds.size) return stats;
   const known = new Set(db.prepare("SELECT normalized_title FROM questions").all().map((row) => String(row.normalized_title)));
-  for (const row of db.prepare("SELECT session_id, question_title, evaluation FROM attempts").all()) {
+  for (const row of db.prepare("SELECT session_id, question_title, evaluation, revealed FROM attempts").all()) {
     const sessionId = String(row.session_id);
     if (!sessionIds.has(sessionId)) continue;
+    // 直接查看答案的题不计分，也不该拉低场均分
+    if (Number(row.revealed) === 1) continue;
     const entry = stats.get(sessionId) ?? { questions: new Set<string>(), archived: new Set<string>(), scores: [] as number[] };
     entry.questions.add(String(row.question_title));
     if (known.has(normalizeTitle(String(row.question_title)))) entry.archived.add(String(row.question_title));

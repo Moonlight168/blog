@@ -82,6 +82,8 @@ export function openDatabase(file: string): Db {
   if (!attemptColumns.has("standard_answer")) db.exec("ALTER TABLE attempts ADD COLUMN standard_answer TEXT NOT NULL DEFAULT ''");
   if (!attemptColumns.has("question_id")) db.exec("ALTER TABLE attempts ADD COLUMN question_id TEXT NOT NULL DEFAULT ''");
   if (!attemptColumns.has("source_path")) db.exec("ALTER TABLE attempts ADD COLUMN source_path TEXT NOT NULL DEFAULT ''");
+  // 直接查看答案的题：保留一条记录用于历史展示，但不参与评分与归档
+  if (!attemptColumns.has("revealed")) db.exec("ALTER TABLE attempts ADD COLUMN revealed INTEGER NOT NULL DEFAULT 0");
   db.exec("CREATE UNIQUE INDEX IF NOT EXISTS attempts_attempt_key ON attempts(attempt_key) WHERE attempt_key IS NOT NULL");
   return db;
 }

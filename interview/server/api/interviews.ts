@@ -13,7 +13,7 @@ import { expired } from "../modules/interview/timer.ts";
 import { discardInterviewSession } from "../modules/interview/discard.ts";
 import { deleteAgentSession } from "../agent/session.ts";
 import { removeWorkspace, workspacePathOf } from "../agent/workspace.ts";
-import { advanceInterview, handleInterviewFollowup, handleInterviewMessage } from "../modules/interview/flow.ts";
+import { advanceInterview, handleInterviewFollowup, handleInterviewMessage, revealAnswer } from "../modules/interview/flow.ts";
 import { followupsByAttempt } from "../modules/interview/transcript.ts";
 import { listRealInterviews, readRealInterview } from "../modules/interview/real.ts";
 import {
@@ -173,8 +173,8 @@ export default [
     handler: ({ params }) => {
       const session = requireSession(params.id);
       const messages = messagesFor(session.id);
-      const attemptRows = asRows<{ id: number; questionTitle: string; questionId: string; sourcePath: string; rawAnswer: string; evaluation: string; standardAnswer: string; createdAt: string }>(
-        db.prepare("SELECT id,question_title AS questionTitle,question_id AS questionId,source_path AS sourcePath,raw_answer AS rawAnswer,evaluation,standard_answer AS standardAnswer,created_at AS createdAt FROM attempts WHERE session_id=? ORDER BY id").all(session.id),
+      const attemptRows = asRows<{ id: number; questionTitle: string; questionId: string; sourcePath: string; rawAnswer: string; evaluation: string; standardAnswer: string; createdAt: string; revealed: number }>(
+        db.prepare("SELECT id,question_title AS questionTitle,question_id AS questionId,source_path AS sourcePath,raw_answer AS rawAnswer,evaluation,standard_answer AS standardAnswer,created_at AS createdAt,revealed FROM attempts WHERE session_id=? ORDER BY id").all(session.id),
       )
         .map((row) => {
           const question = row.questionId
@@ -183,6 +183,7 @@ export default [
           const sourcePath = String(question?.source_path ?? row.sourcePath ?? "") || null;
           return {
             ...row,
+            revealed: Number(row.revealed) === 1,
             evaluation: JSON.parse(String(row.evaluation)),
             historyUrl: question?.history_url ?? null,
             sourcePath,
@@ -205,7 +206,7 @@ export default [
         docsBaseUrl: config.docsBaseUrl,
         questionCount: titles.size,
         archivedCount: archived.size,
-        averageScore: averageScore(attempts.map((item: any) => Number(item.evaluation?.score ?? 0))),
+        averageScore: averageScore(attempts.filter((item: any) => !item.revealed).map((item: any) => Number(item.evaluation?.score ?? 0))),
       };
     },
   },
@@ -237,8 +238,8 @@ export default [
           response.write(`${JSON.stringify(event)}\n`);
         };
 
-        // 界面上「下一题」「结束」是按钮，直接指定动作，不经模型判断
-        const action = body.action === "next" || body.action === "end" ? body.action : null;
+        // 界面上「下一题」「结束」「查看答案」是按钮，直接指定动作，不经模型判断
+        const action = ["next", "end", "reveal"].includes(body.action) ? body.action : null;
         const content = String(body.content ?? "").trim();
         if (!action && !content) throw new HttpError(400, "消息不能为空");
 
@@ -247,14 +248,16 @@ export default [
         if (action === "next" && !wasExpired) await prepareGeneration(session, 1);
         const result = wasExpired
           ? await advanceInterview({ session, ending: true, agent, listAttempts })
-          : session.status !== "active"
-            ? await handleInterviewFollowup({ session, text: content, piAgent, agent, onEvent: emit, signal: requestController.signal })
-            : action
-              ? await advanceInterview({ session, ending: action === "end", agent, listAttempts })
-              : await handleInterviewMessage({
-                session, text: content, piAgent, agent, archive, listAttempts,
-                onEvent: emit, signal: requestController.signal,
-              });
+          : action === "reveal"
+            ? revealAnswer({ session, db })
+            : session.status !== "active"
+              ? await handleInterviewFollowup({ session, text: content, piAgent, agent, onEvent: emit, signal: requestController.signal })
+              : action
+                ? await advanceInterview({ session, ending: action === "end", agent, listAttempts })
+                : await handleInterviewMessage({
+                  session, text: content, piAgent, agent, archive, listAttempts,
+                  onEvent: emit, signal: requestController.signal,
+                });
 
         try {
           requestController.signal.throwIfAborted();

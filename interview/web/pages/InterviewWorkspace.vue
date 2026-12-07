@@ -838,8 +838,8 @@ async function send(value = draft.value) {
   });
 }
 
-/** 「下一题」「结束」是明确动作，直接告诉服务端，不经过模型判断。 */
-async function act(action: "next" | "end") {
+/** 「下一题」「结束」「查看答案」是明确动作，直接告诉服务端，不经过模型判断。 */
+async function act(action: "next" | "end" | "reveal") {
   // 切题时先收掉还在跑的语音：否则迟到的识别/转写结果会写进下一题的输入框，
   // 看起来像一串杂音，还会把输入框撑高
   if (holdingVoice.value || mediaRecorder || voiceActive || transcribing.value) cancelCapture();
@@ -1047,6 +1047,7 @@ onBeforeUnmount(() => { window.clearInterval(timer); activeRequest.value?.abort(
             >{{ voiceHint ? "松开结束" : "按住说话" }}</button>
             <n-button :disabled="!session || finished || sending" :loading="pausing" @click="togglePause">{{ paused ? '继续' : '暂停' }}</n-button>
             <n-button :disabled="!active || sending || pausing" @click="endConfirmOpen = true">结束</n-button>
+            <n-button :disabled="!active || sending || pausing || !session?.currentQuestion || Boolean(session.currentQuestion?.revealed)" @click="act('reveal')">查看答案</n-button>
             <n-button :disabled="!active || sending || pausing" @click="act('next')">下一题</n-button>
             <n-button v-if="activeRequest" type="warning" :disabled="activeRequest.signal.aborted" @click="activeRequest?.abort()">停止生成</n-button>
             <n-button v-else type="primary" :disabled="!session || paused || !draft.trim() || pausing" :loading="sending" @click="send()">发送</n-button>

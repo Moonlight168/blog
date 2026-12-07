@@ -33,6 +33,8 @@ interface Attempt {
   id: number; questionTitle: string; rawAnswer: string;
   evaluation: { score: number; comment: string };
   standardAnswer: string;
+  /** 直接查看答案：没有作答，不计分、不归档 */
+  revealed?: boolean;
   historyUrl: string | null; sourcePath: string | null; knowledgeUrl: string | null;
   followups?: FollowupExchange[];
 }
@@ -111,16 +113,21 @@ onMounted(async () => { try { detail.value = await api(API.interviewReport(Strin
       </section>
       <div class="attempts">
         <article v-for="(attempt, index) in detail.attempts" :key="index" class="attempt-card">
-          <div class="score">{{ attempt.evaluation.score }}<small>/100</small></div>
+          <div class="score" :class="{ 'score-skip': attempt.revealed }">
+            <template v-if="attempt.revealed">—<small>未作答</small></template>
+            <template v-else>{{ attempt.evaluation.score }}<small>/100</small></template>
+          </div>
           <div>
             <div class="attempt-head">
               <span class="message-label">问题 {{ index + 1 }}</span>
+              <span v-if="attempt.revealed" class="attempt-skip">参考答案 · 未作答</span>
               <div class="attempt-links">
                 <template v-if="attempt.historyUrl || attempt.knowledgeUrl">
                   <a v-if="attempt.historyUrl" class="review-link" :href="docsLink(attempt.historyUrl)" target="_blank" rel="noreferrer">答题历史</a>
                   <a v-if="attempt.knowledgeUrl" class="review-link" :href="knowledgeLink(attempt.knowledgeUrl)" target="_blank" rel="noreferrer">知识库</a>
                 </template>
-                <template v-else>
+                <!-- 只是看了答案，没作答就不存在「补录」这回事 -->
+                <template v-else-if="!attempt.revealed">
                   <span class="attempt-unfiled">这题未进知识库</span>
                   <n-button size="tiny" :loading="refilingId === attempt.id" @click="refile(attempt)">再次归档</n-button>
                 </template>
@@ -134,12 +141,12 @@ onMounted(async () => { try { detail.value = await api(API.interviewReport(Strin
                 <div class="attempt-comment" v-html="renderMarkdown(attempt.standardAnswer)" />
               </div>
             </template>
-            <div class="reply-panel">
+            <div v-if="!attempt.revealed" class="reply-panel">
               <h4>我的回答</h4>
               <p>{{ attempt.rawAnswer }}</p>
             </div>
             <!-- 点评默认收起，需要时展开对照 -->
-            <details class="fold">
+            <details v-if="!attempt.revealed" class="fold">
               <summary class="fold-summary">面试官点评</summary>
               <!-- eslint-disable-next-line vue/no-v-html -- markdown-it 以 html:false 渲染，已转义原始 HTML -->
               <div class="attempt-comment" v-html="renderMarkdown(attempt.evaluation.comment)" />
