@@ -720,6 +720,23 @@ async function syncExpiredSession() {
   } catch { /* 下一次轮询重试 */ }
 }
 
+/**
+ * 请求失败后以服务端记录为准刷新一次。
+ * 流式请求失败不代表服务端没处理：用户消息通常已经落库，AI 回复也可能已经写完，
+ * 不拉回来就会出现「聊天里没有，重新发送却被当成上下文」的错位。
+ */
+async function syncMessages(): Promise<boolean> {
+  if (!session.value) return false;
+  try {
+    const data = await api<{ session: Session; messages: Message[] }>(API.interview(session.value.id));
+    session.value = data.session;
+    messages.value = data.messages;
+    if (!["active", "paused"].includes(data.session.status)) localStorage.removeItem("interview-session");
+    await scrollBottom();
+    return true;
+  } catch { return false; }
+}
+
 async function start() {
   if (!resumePath.value) return toast.warning("请先选择简历");
   // 岗位定制与人事面试都不用手选章节，这两项空着也能开
@@ -791,9 +808,19 @@ async function submit(body: Record<string, unknown>, restoreDraft?: () => void) 
     await scrollBottom();
     return true;
   } catch (error) {
-    messages.value = messages.value.filter((item) => !item.pending);
-    restoreDraft?.();
+    const sentContent = typeof body.content === "string" ? body.content.trim() : "";
+    // 失败时只收掉 AI 的临时流式气泡，自己发的那条留着：
+    // 服务端很可能已经存下这条回答，直接删掉就会出现「聊天里没有、AI 上下文里却有」的错位
+    messages.value = messages.value
+      .filter((item) => !(item.pending && item.role === "assistant"))
+      .map((item) => (item.pending ? { ...item, pending: false } : item));
     toast.error((error as Error).name === "AbortError" ? "已取消本次 AI 处理" : (error as Error).message);
+    // 用服务端的真实记录覆盖，界面才会和 AI 的上下文一致
+    const synced = await syncMessages();
+    const saved = synced && (!sentContent
+      || messages.value.some((item) => item.role === "user" && item.content.includes(sentContent.slice(0, 12))));
+    // 服务端没存下这条回答（或压根没连上）才把草稿还回去让用户重发，避免重复提交
+    if (!saved) restoreDraft?.();
     return false;
   }
   finally { sending.value = false; aiStage.value = ""; activeRequest.value = null; }
