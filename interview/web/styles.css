@@ -175,14 +175,16 @@ main { height: calc(100vh - 72px); }
 /* 预览区灰底衬纸：PDF 自带白纸，四周留一圈底色才看得出页边界 */
 /* 面板自己不再滚动：滚动交给 PDF 阅读器（它按 #zoom=100 显示真实大小），
    否则面板的横向滚动条 + 阅读器的纵向滚动条会套成两条。 */
-.re-preview { min-height: 0; overflow: hidden; background: #ecebe6; display: grid; }
+.re-preview { position: relative; height: 100%; min-height: 0; overflow: hidden; background: #ecebe6; }
 .re-pdf { width: 100%; height: 100%; border: 0; display: block; }
 /* 自己画转圈：naive-ui 的 n-spin 在没有默认插槽时会套一层遮罩，位置不受这里控制 */
-.re-preview-loading { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; color: #79827f; font-size: 13px; }
+.re-preview-loading { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; color: #79827f; font-size: 13px; }
 .re-preview-loading p { margin: 0; }
 .re-spinner { width: 26px; height: 26px; border: 3px solid #dedbd1; border-top-color: #173f36; border-radius: 50%; animation: re-spin .8s linear infinite; }
 @keyframes re-spin { to { transform: rotate(360deg); } }
-.re-error { margin: 24px; color: #b3261e; font-size: 13px; line-height: 1.7; }
+/* 空态与错误态在预览区域里居中，手机上半栏也不会偏到角上 */
+.re-preview > .muted, .re-preview > .re-error { position: absolute; inset: 0; margin: 0; display: flex; align-items: center; justify-content: center; padding: 24px; text-align: center; }
+.re-error { color: #b3261e; font-size: 13px; line-height: 1.7; }
 .re-editor { width: 100%; height: 100%; padding: 14px 16px; border: 0; outline: none; resize: none; background: #fff; color: #2d3833; font: 12px/1.7 ui-monospace, monospace; }
 .re-export-label { display: block; margin: 12px 0 6px; color: #48534f; font-size: 12px; font-weight: 700; }
 
