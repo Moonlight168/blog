@@ -15,6 +15,7 @@ const series = ref("");
 const chapterPath = ref("");
 const count = ref(10);
 const loading = ref(false);
+const pageLoading = ref(true);
 const questions = ref<ReviewQuestion[]>([]);
 const docsBaseUrl = ref("");
 
@@ -54,6 +55,8 @@ onMounted(async () => {
     if (prefs.count) count.value = Math.min(50, Math.max(1, Number(prefs.count)));
   } catch (error) {
     message.error(error instanceof Error ? error.message : "读取题库失败");
+  } finally {
+    pageLoading.value = false;
   }
 });
 
@@ -116,7 +119,7 @@ function historyLink(url: string | null) {
 </script>
 
 <template>
-  <section class="page">
+  <section class="page review-page">
     <div class="page-title">
       <div>
         <div class="eyebrow">REVIEW DRILL</div>
@@ -132,7 +135,7 @@ function historyLink(url: string | null) {
       <n-button type="primary" :loading="loading" @click="draw">抽题</n-button>
     </div>
 
-    <n-spin :show="loading">
+    <n-spin :show="loading || pageLoading">
       <div v-if="questions.length" class="review-list">
         <article v-for="(question, index) in questions" :key="question.id" class="review-card">
           <header class="review-head">
@@ -163,7 +166,7 @@ function historyLink(url: string | null) {
           <div v-if="answerOpenIds.includes(question.id)" class="review-answer" v-html="renderMarkdown(question.answer)" />
         </article>
       </div>
-      <n-empty v-else-if="!loading" description="选好章节后点「抽题」" />
+      <n-empty v-else-if="!loading && !pageLoading" description="选好章节后点「抽题」" />
     </n-spin>
   </section>
 </template>

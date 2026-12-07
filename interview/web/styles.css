@@ -463,3 +463,9 @@ main { height: calc(100vh - 72px); height: calc(100dvh - 72px); }
   .brand strong { font-size: 14px; }
   nav a { padding: 6px 8px; font-size: 12px; }
 }
+
+/* 列表首屏还没数据时 n-spin 的内容高度为 0，转圈会贴到顶部；给个最小高度让遮罩在可视区居中 */
+@media (max-width: 850px) {
+  .history-page .n-spin-content,
+  .review-page .n-spin-content { min-height: 46dvh; }
+}
