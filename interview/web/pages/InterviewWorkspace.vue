@@ -204,16 +204,22 @@ let spaceHeld = false;
 let voiceFired = false;
 // 「希望一直在听」：长按期间为 true；主动停止或识别出错后置 false（决定 onend 后要不要自动续听）
 let voiceActive = false;
+// 内置识别边说边把文字写进 draft；取消这一轮时靠这份快照还原
+let voiceDraftSnapshot = "";
 // 不支持语音识别时只提示一次，避免每按一下空格都弹
 let warnedNoSpeech = false;
 // 长按多久算语音：低于这个时间当作轻点，交还给键盘输入
 const VOICE_HOLD_MS = 300;
+// 按住后上滑超过这个距离就变成「取消」，参考微信
+const VOICE_CANCEL_DRAG = 60;
 
 function startVoice() {
   const Ctor = speechCtor.value;
   if (!Ctor) return;
   // 正在朗读 AI 回复就先停掉：否则识别会把朗读的声音也当成你说的话录进去
   stopSpeak();
+  // 自动续听会重复进入 startVoice，快照只在真正开始这一轮时记一次
+  if (!voiceActive) voiceDraftSnapshot = draft.value;
   voiceActive = true;
   recognition = new Ctor();
   recognition.lang = "zh-CN";
@@ -370,10 +376,16 @@ function onVoiceRelease() {
  */
 const draftInput = ref<InstanceType<typeof NInput> | null>(null);
 const holdingVoice = ref(false);
+const holdCancelArmed = ref(false);
 let holdVoiceTimer: number | undefined;
+let holdStartY = 0;
 
 function onHoldStart(event: PointerEvent) {
+  // 转写中点击输入框应当直接进入输入，不要又开一轮录音
+  if (transcribing.value) return;
   if (!voiceReady.value || !session.value || paused.value) return;
+  holdStartY = event.clientY;
+  holdCancelArmed.value = false;
   try { (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId); } catch { /* 不支持指针捕获时忽略 */ }
   holdVoiceTimer = window.setTimeout(() => {
     holdVoiceTimer = undefined;
@@ -384,11 +396,20 @@ function onHoldStart(event: PointerEvent) {
   }, VOICE_HOLD_MS);
 }
 
+/** 按住后上滑：超过阈值进入取消态，滑回来又能恢复 */
+function onHoldMove(event: PointerEvent) {
+  if (!holdingVoice.value) return;
+  holdCancelArmed.value = holdStartY - event.clientY > VOICE_CANCEL_DRAG;
+}
+
 function onHoldEnd() {
   if (holdVoiceTimer) { window.clearTimeout(holdVoiceTimer); holdVoiceTimer = undefined; }
   if (!holdingVoice.value) { draftInput.value?.focus(); return; }
+  const cancelled = holdCancelArmed.value;
   holdingVoice.value = false;
-  stopCapture();
+  holdCancelArmed.value = false;
+  if (cancelled) cancelCapture();
+  else stopCapture();
 }
 const voiceEngineOptions = computed(() => [
   { label: "浏览器内置（实时出字）", value: "browser" },
@@ -484,14 +505,15 @@ async function startRecording() {
   listening.value = true;
 }
 
-async function stopRecording() {
+/** 停掉录音器并归还麦克风，返回录到的音频；取消时调用方直接丢掉返回值 */
+async function closeRecorder(): Promise<Blob | null> {
   recording.value = false;
   listening.value = false;
   const recorder = mediaRecorder;
   const stream = mediaStream;
   mediaRecorder = null;
   mediaStream = null;
-  if (!recorder) return;
+  if (!recorder) return null;
   // 等 onstop：这时最后的 chunk 才吐出来
   await new Promise<void>((resolve) => {
     recorder.onstop = () => resolve();
@@ -500,8 +522,19 @@ async function stopRecording() {
   stream?.getTracks().forEach((track) => track.stop());
   const blob = new Blob(recordedChunks, { type: recorder.mimeType || "audio/webm" });
   recordedChunks = [];
-  if (!blob.size) { toast.warning("没录到音频内容"); return; }
+  return blob;
+}
+
+async function stopRecording() {
+  const blob = await closeRecorder();
+  if (!blob?.size) { toast.warning("没录到音频内容"); return; }
   await transcribeBlob(blob);
+}
+
+/** 取消本次录音：停掉采集、丢掉内容，不上传转写 */
+function cancelRecording() {
+  recordedChunks = [];
+  void closeRecorder();
 }
 
 async function transcribeBlob(blob: Blob) {
@@ -539,6 +572,13 @@ function stopCapture() {
   voiceActive = false;
   if (mediaRecorder) { void stopRecording(); return; }
   stopVoice();
+}
+
+/** 取消本次语音：内置识别撤销已写入的文字，模型引擎丢弃录音 */
+function cancelCapture() {
+  if (mediaRecorder) { cancelRecording(); return; }
+  stopVoice();
+  draft.value = voiceDraftSnapshot;
 }
 
 /**
@@ -941,9 +981,9 @@ onBeforeUnmount(() => { window.clearInterval(timer); activeRequest.value?.abort(
           <n-input ref="draftInput" v-model:value="draft" type="textarea" :autosize="{ minRows: 1, maxRows: 6 }" :disabled="!session || paused" :placeholder="finished ? '面试已结束，可以继续追问（长按可语音输入）' : '输入你的回答，或直接追问（长按可语音输入）'"
             @keydown="onKeydown" @keyup="onSpaceUp" @blur="releaseSpace" />
           <!-- 手机端长按说话、轻点回到键盘；桌面端被 CSS 隐藏 -->
-          <div class="voice-hold-layer" :class="{ active: holdingVoice, transcribing }"
-            @pointerdown.prevent="onHoldStart" @pointerup.prevent="onHoldEnd" @pointercancel="onHoldEnd" @contextmenu.prevent>
-            <span v-if="holdingVoice">松开 结束</span>
+          <div class="voice-hold-layer" :class="{ active: holdingVoice, transcribing, cancel: holdCancelArmed }"
+            @pointerdown.prevent="onHoldStart" @pointermove="onHoldMove" @pointerup.prevent="onHoldEnd" @pointercancel="onHoldEnd" @contextmenu.prevent>
+            <span v-if="holdingVoice">{{ holdCancelArmed ? "松开 取消" : "松开 结束" }}</span>
             <span v-else-if="transcribing">转写中…</span>
           </div>
         </div>
