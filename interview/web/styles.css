@@ -470,9 +470,11 @@ main { height: calc(100vh - 72px); height: calc(100dvh - 72px); }
   .review-page .n-spin-content { min-height: 46dvh; }
 }
 
-/* 复习页：题库读取期间，加载指示居中显示在「分类 / 章节」两个下拉框内 */
+/* 复习页：题库读取期间，加载指示居中显示在「分类 / 章节」两个下拉框内。
+   .n-base-loading 与 .n-base-suffix 是同一个元素，平时里面装的是下拉箭头；
+   只有装转圈（__container）时才移动，否则会把箭头也拽到框中间。 */
 .review-bar .n-base-selection { position: relative; }
-.review-bar .n-base-selection .n-base-loading {
+.review-bar .n-base-selection .n-base-loading:has(.n-base-loading__container) {
   position: absolute;
   left: 50%;
   top: 50%;
