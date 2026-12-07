@@ -207,6 +207,8 @@ let voiceFired = false;
 let voiceActive = false;
 // 不支持语音识别时只提示一次，避免每按一下空格都弹
 let warnedNoSpeech = false;
+// 长按多久算语音：低于这个时间当作轻点，交还给键盘输入
+const VOICE_HOLD_MS = 300;
 
 function startVoice() {
   const Ctor = speechCtor.value;
@@ -332,7 +334,7 @@ function onSpaceDown(event: KeyboardEvent) {
   event.preventDefault();
   spaceHeld = true;
   voiceFired = false;
-  holdTimer = window.setTimeout(() => { voiceFired = true; startCapture(); }, 300);
+  holdTimer = window.setTimeout(() => { voiceFired = true; startCapture(); }, VOICE_HOLD_MS);
 }
 function onSpaceUp(event: KeyboardEvent) {
   if (event.code !== "Space" || !spaceHeld) return;
@@ -366,6 +368,33 @@ function onVoicePress(event: PointerEvent) {
 function onVoiceRelease() {
   if (mediaRecorder || voiceActive) stopCapture();
 }
+
+/**
+ * 手机端微信式语音：长按输入框说话、松开结束；没按够时长就当轻点，聚焦输入框打字。
+ * 桌面端这一层被 CSS 隐藏，仍走「长按空格 / 按住按钮」。
+ */
+const draftInput = ref<InstanceType<typeof NInput> | null>(null);
+const holdingVoice = ref(false);
+let holdVoiceTimer: number | undefined;
+
+function onHoldStart(event: PointerEvent) {
+  if (!voiceReady.value || !session.value || paused.value) return;
+  try { (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId); } catch { /* 不支持指针捕获时忽略 */ }
+  holdVoiceTimer = window.setTimeout(() => {
+    holdVoiceTimer = undefined;
+    holdingVoice.value = true;
+    // 收起键盘：否则录音时键盘还占着半屏
+    (document.activeElement as HTMLElement | null)?.blur();
+    startCapture();
+  }, VOICE_HOLD_MS);
+}
+
+function onHoldEnd() {
+  if (holdVoiceTimer) { window.clearTimeout(holdVoiceTimer); holdVoiceTimer = undefined; }
+  if (!holdingVoice.value) { draftInput.value?.focus(); return; }
+  holdingVoice.value = false;
+  stopCapture();
+}
 const voiceEngineOptions = computed(() => [
   { label: "浏览器内置（实时出字）", value: "browser" },
   { label: asrAvailable.value ? "硅基流动（更准）" : "硅基流动（未配置）", value: "model", disabled: !asrAvailable.value },
@@ -373,7 +402,7 @@ const voiceEngineOptions = computed(() => [
 const voiceHint = computed(() => {
   if (transcribing.value) return "正在转写…";
   if (!listening.value) return "";
-  return voiceEngine.value === "model" ? "正在录音…松开结束" : "正在听…松开空格结束";
+  return voiceEngine.value === "model" ? "正在录音…松开结束" : "正在听…松开结束";
 });
 
 /** 选项名在窄面板里会被省略号截断，悬浮时用 title 显示全称（label 仍是字符串，搜索不受影响） */
@@ -804,7 +833,7 @@ onMounted(async () => {
     if (active.value && secondsLeft.value === 0) void syncExpiredSession();
   }, 1000);
 });
-onBeforeUnmount(() => { window.clearInterval(timer); activeRequest.value?.abort(); releaseSpace(); stopSpeak(); });
+onBeforeUnmount(() => { window.clearInterval(timer); activeRequest.value?.abort(); releaseSpace(); stopSpeak(); if (holdVoiceTimer) window.clearTimeout(holdVoiceTimer); });
 </script>
 
 <template>
@@ -913,14 +942,22 @@ onBeforeUnmount(() => { window.clearInterval(timer); activeRequest.value?.abort(
         </button>
       </div>
       <div class="composer" :class="{ disabled: !session || paused }">
-        <n-input v-model:value="draft" type="textarea" :autosize="{ minRows: 1, maxRows: 6 }" :disabled="!session || paused" :placeholder="finished ? '面试已结束，可以继续追问（长按空格可以说话）' : '输入你的回答，或直接追问（长按空格可以说话）'"
-          @keydown="onKeydown" @keyup="onSpaceUp" @blur="releaseSpace" />
+        <div class="composer-input">
+          <n-input ref="draftInput" v-model:value="draft" type="textarea" :autosize="{ minRows: 1, maxRows: 6 }" :disabled="!session || paused" :placeholder="finished ? '面试已结束，可以继续追问（长按可语音输入）' : '输入你的回答，或直接追问（长按可语音输入）'"
+            @keydown="onKeydown" @keyup="onSpaceUp" @blur="releaseSpace" />
+          <!-- 手机端长按说话、轻点回到键盘；桌面端被 CSS 隐藏 -->
+          <div class="voice-hold-layer" :class="{ active: holdingVoice }"
+            @pointerdown.prevent="onHoldStart" @pointerup.prevent="onHoldEnd" @pointercancel="onHoldEnd" @contextmenu.prevent>
+            <span v-if="holdingVoice">松开结束</span>
+          </div>
+        </div>
         <div v-if="voiceHint" class="voice-hint">
           <span class="voice-dot" />{{ voiceHint }}
           <span v-if="interimText" class="voice-interim">{{ interimText }}</span>
         </div>
         <div class="composer-foot">
-          <span>Enter 发送 · Shift + Enter 换行 · 长按空格或按住按钮语音输入</span>
+          <span class="foot-tip-desktop">Enter 发送 · Shift + Enter 换行 · 长按空格或按住按钮语音输入</span>
+          <span class="foot-tip-mobile">轻点输入 · 长按输入框说话</span>
           <div class="composer-actions">
             <span v-if="aiStage" class="muted">{{ aiStage }}</span>
             <button

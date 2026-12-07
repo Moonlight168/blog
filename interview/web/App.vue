@@ -27,8 +27,8 @@ const themeOverrides: GlobalThemeOverrides = {
       <div class="shell">
         <header class="topbar">
           <router-link class="brand" to="/">
-            <span class="brand-mark">面</span>
-            <span><strong>剑指Offer</strong><small>把每次回答变成长期积累</small></span>
+            <img class="brand-mark" src="/icons/icon-192.png" width="36" height="36" alt="" />
+            <span><strong>剑指Offer</strong><small>面试演练</small></span>
           </router-link>
           <nav><router-link to="/">开始面试</router-link><router-link to="/resume">我的简历</router-link><router-link to="/self-intro">自我介绍</router-link><router-link to="/history">面试历史</router-link><router-link to="/review">复习</router-link><router-link to="/retrieval">检索预览</router-link></nav>
         </header>
