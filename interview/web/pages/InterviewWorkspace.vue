@@ -1035,7 +1035,6 @@ onBeforeUnmount(() => { window.clearInterval(timer); activeRequest.value?.abort(
         <div class="composer-foot">
           <span class="foot-tip-desktop">Enter 发送 · Shift + Enter 换行 · 长按空格或按住按钮语音输入</span>
           <div class="composer-actions">
-            <span v-if="aiStage" class="muted">{{ aiStage }}</span>
             <button
               class="voice-btn"
               :class="{ active: Boolean(voiceHint) }"
