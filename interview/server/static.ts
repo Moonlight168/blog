@@ -10,7 +10,14 @@ const MIME: Record<string, string> = {
   ".js": "text/javascript; charset=utf-8",
   ".css": "text/css; charset=utf-8",
   ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".ico": "image/x-icon",
+  ".json": "application/json; charset=utf-8",
+  ".webmanifest": "application/manifest+json",
 };
+
+/** 这些文件内容会变且文件名固定，必须每次回源校验 */
+const MUTABLE_FILES = new Set(["sw.js", "manifest.webmanifest"]);
 
 /** 服务构建产物；非文件路径一律回 index.html 交给前端路由 */
 export function serveStatic(response: ServerResponse, pathname: string): void {
@@ -25,7 +32,7 @@ export function serveStatic(response: ServerResponse, pathname: string): void {
   const ext = path.extname(file);
   // index.html 必须每次回源：它指向带哈希的资源文件名，缓存住就会一直加载旧版页面，
   // 表现是「改了代码但页面没变」。带哈希的 js/css 内容变了文件名就变，可以长缓存。
-  const cacheControl = ext === ".html" ? "no-cache" : "public, max-age=31536000, immutable";
+  const cacheControl = ext === ".html" || MUTABLE_FILES.has(relative) ? "no-cache" : "public, max-age=31536000, immutable";
   response.writeHead(200, { "Content-Type": MIME[ext] || "application/octet-stream", "Cache-Control": cacheControl });
   fs.createReadStream(file).pipe(response);
 }
