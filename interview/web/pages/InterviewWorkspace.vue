@@ -237,18 +237,19 @@ function startVoice() {
     // 真出错了就不再自动续听，否则会陷入「一直失败一直重开」的循环
     voiceActive = false;
     listening.value = false;
-    // 内置识别走 Google 的语音服务（Edge 是 Chromium 内核，一样走 Google），国内网络必挂。
-    // 配好了硅基流动就直接切过去，别让用户手动救场；watch 会自动把偏好存下来
-    if (event.error === "network" && asrAvailable.value) {
+    // 内置识别依赖浏览器自带服务：国内网络、部分内核或安装成 PWA 后会被拦（network / service-not-allowed），
+    // 这跟麦克风权限无关。配好转写服务就直接切过去，别让用户对着「没开权限」的提示白折腾。
+    const builtinBlocked = event.error === "network" || event.error === "service-not-allowed" || event.error === "not-allowed";
+    if (builtinBlocked && asrAvailable.value) {
       voiceEngine.value = "model";
-      toast.warning("内置识别用不了，已改用硅基流动，松开空格后出字");
+      toast.warning("当前浏览器内置识别用不了，已改用硅基流动，松开后出字");
       return;
     }
     // 内置识别的报错只有错误码，常见的几种翻成人话——尤其权限被拒时，不翻译就像「没反应」
     const hint = event.error === "network"
-      ? "语音识别服务未配置，暂时用不了"
-      : ({ "not-allowed": "麦克风权限被拒绝，请在地址栏左侧允许麦克风后重试",
-           "service-not-allowed": "浏览器还没允许语音识别，请检查麦克风权限",
+      ? "内置语音识别服务连不上，可在配置里改用「硅基流动」"
+      : ({ "not-allowed": "浏览器拦截了内置语音识别，可在配置里改用「硅基流动」",
+           "service-not-allowed": "浏览器拦截了内置语音识别，可在配置里改用「硅基流动」",
            "audio-capture": "没有可用的麦克风",
            "no-speech": "没听到说话" } as Record<string, string>)[event.error];
     toast.error(hint ?? `语音识别失败：${event.error}`);
@@ -264,7 +265,12 @@ function startVoice() {
   catch {
     // start() 同步抛错（权限/状态异常）时不会触发 onerror，界面会停在「正在听」——必须在这里收尾
     voiceActive = false; listening.value = false;
-    toast.error("语音识别启动失败，请检查麦克风权限");
+    if (asrAvailable.value) {
+      voiceEngine.value = "model";
+      toast.warning("当前浏览器内置识别用不了，已改用硅基流动，请重新按住说话");
+    } else {
+      toast.error("内置语音识别启动失败，可在配置里改用「硅基流动」");
+    }
   }
 }
 
@@ -403,6 +409,8 @@ function onHoldMove(event: PointerEvent) {
 }
 
 function onHoldEnd() {
+  // 转写中点击输入框不处理：等转写完成再输入，避免打断写回
+  if (transcribing.value) return;
   if (holdVoiceTimer) { window.clearTimeout(holdVoiceTimer); holdVoiceTimer = undefined; }
   if (!holdingVoice.value) { draftInput.value?.focus(); return; }
   const cancelled = holdCancelArmed.value;

@@ -485,8 +485,6 @@ main { height: calc(100vh - 72px); height: calc(100dvh - 72px); }
   .voice-hold-layer.transcribing { background: #e3e2dc; }
   /* 上滑到取消区：变红提示松手作废 */
   .voice-hold-layer.cancel { background: #f3e4e1; color: #b3473b; }
-  /* 转写中点输入框可以直接继续输入，不拦事件 */
-  .voice-hold-layer.transcribing { pointer-events: none; }
   /* 键盘弹出（输入框聚焦）后让出输入框，恢复光标与文字选择 */
   .composer-input:focus-within .voice-hold-layer { display: none; }
   .composer-actions .voice-btn { display: none; }
