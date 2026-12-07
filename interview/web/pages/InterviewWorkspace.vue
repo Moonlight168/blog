@@ -206,6 +206,8 @@ let voiceFired = false;
 let voiceActive = false;
 // 内置识别边说边把文字写进 draft；取消这一轮时靠这份快照还原
 let voiceDraftSnapshot = "";
+// 这一轮语音已被取消（上滑取消、切题时中断）：迟到的转写结果不能再写进输入框
+let captureCancelled = false;
 // 不支持语音识别时只提示一次，避免每按一下空格都弹
 let warnedNoSpeech = false;
 // 长按多久算语音：低于这个时间当作轻点，交还给键盘输入
@@ -559,8 +561,8 @@ async function transcribeBlob(blob: Blob) {
     }
     // duration 是服务端回传的音频时长（秒）：时长正常却 text 空 → 模型没认出来
     const data = await api<{ text: string; duration?: number }>(API.speechTranscribe, { method: "POST", headers: { "Content-Type": "audio/wav" }, body: wav });
-    if (data.text) draft.value += data.text;
-    else toast.warning("没听清，靠近麦克风再说一遍");
+    if (data.text && !captureCancelled) draft.value += data.text;
+    else if (!data.text) toast.warning("没听清，靠近麦克风再说一遍");
   } catch (error) { toast.error((error as Error).message); }
   finally { transcribing.value = false; }
 }
@@ -568,6 +570,7 @@ async function transcribeBlob(blob: Blob) {
 /** 两条引擎共用的入口：长按开始 */
 function startCapture() {
   stopSpeak();
+  captureCancelled = false;
   if (voiceEngine.value === "model") void startRecording();
   else startVoice();
 }
@@ -584,6 +587,7 @@ function stopCapture() {
 
 /** 取消本次语音：内置识别撤销已写入的文字，模型引擎丢弃录音 */
 function cancelCapture() {
+  captureCancelled = true;
   if (mediaRecorder) { cancelRecording(); return; }
   stopVoice();
   draft.value = voiceDraftSnapshot;
@@ -809,6 +813,12 @@ async function send(value = draft.value) {
 
 /** 「下一题」「结束」是明确动作，直接告诉服务端，不经过模型判断。 */
 async function act(action: "next" | "end") {
+  // 切题时先收掉还在跑的语音：否则迟到的识别/转写结果会写进下一题的输入框，
+  // 看起来像一串杂音，还会把输入框撑高
+  if (holdingVoice.value || mediaRecorder || voiceActive || transcribing.value) cancelCapture();
+  holdingVoice.value = false;
+  holdCancelArmed.value = false;
+  if (action === "next") draft.value = "";
   return submit({ action });
 }
 
