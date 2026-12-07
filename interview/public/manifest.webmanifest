@@ -1,6 +1,6 @@
 {
-  "name": "面试演练台",
-  "short_name": "面试演练",
+  "name": "剑指Offer",
+  "short_name": "剑指Offer",
   "description": "简历驱动的模拟面试与答题归档",
   "start_url": "/",
   "scope": "/",
