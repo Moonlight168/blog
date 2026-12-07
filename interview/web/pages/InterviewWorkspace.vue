@@ -195,7 +195,6 @@ async function loadBootstrap() {
  */
 const speechCtor = computed(() => ((window as any).webkitSpeechRecognition ?? (window as any).SpeechRecognition) as (new () => any) | undefined);
 const listening = ref(false);
-const interimText = ref("");
 let recognition: any = null;
 let holdTimer: number | undefined;
 // 这次按住空格是否已被语音输入接管。接管后所有自动重复的 keydown 都必须拦掉默认行为，
@@ -222,19 +221,16 @@ function startVoice() {
   recognition.interimResults = true;
   recognition.onresult = (event: any) => {
     let finalText = "";
-    let interim = "";
     for (let i = event.resultIndex; i < event.results.length; i += 1) {
       const result = event.results[i];
       if (result.isFinal) finalText += result[0].transcript;
-      else interim += result[0].transcript;
     }
     if (finalText) draft.value += finalText;
-    interimText.value = interim;
   };
   recognition.onerror = (event: any) => {
     // 真出错了就不再自动续听，否则会陷入「一直失败一直重开」的循环
     voiceActive = false;
-    listening.value = false; interimText.value = "";
+    listening.value = false;
     // 内置识别走 Google 的语音服务（Edge 是 Chromium 内核，一样走 Google），国内网络必挂。
     // 配好了硅基流动就直接切过去，别让用户手动救场；watch 会自动把偏好存下来
     if (event.error === "network" && asrAvailable.value) {
@@ -254,7 +250,7 @@ function startVoice() {
   // 浏览器会在你停顿后自行结束会话（continuous 也不保证一直开着）。手还按着就自动续上，
   // 否则后半句直接没人听——那看起来就像「识别不准」。
   recognition.onend = () => {
-    listening.value = false; interimText.value = "";
+    listening.value = false;
     if (voiceActive) window.setTimeout(() => { if (voiceActive) startVoice(); }, 150);
   };
   listening.value = true;
@@ -272,7 +268,6 @@ function stopVoice() {
   if (!listening.value) return;
   try { recognition?.stop(); } catch { /* 已经停了 */ }
   listening.value = false;
-  interimText.value = "";
 }
 
 /** 松开、失焦或卸载时收尾：清定时器、交还空格、停掉当前识别引擎。 */
@@ -946,18 +941,14 @@ onBeforeUnmount(() => { window.clearInterval(timer); activeRequest.value?.abort(
           <n-input ref="draftInput" v-model:value="draft" type="textarea" :autosize="{ minRows: 1, maxRows: 6 }" :disabled="!session || paused" :placeholder="finished ? '面试已结束，可以继续追问（长按可语音输入）' : '输入你的回答，或直接追问（长按可语音输入）'"
             @keydown="onKeydown" @keyup="onSpaceUp" @blur="releaseSpace" />
           <!-- 手机端长按说话、轻点回到键盘；桌面端被 CSS 隐藏 -->
-          <div class="voice-hold-layer" :class="{ active: holdingVoice }"
+          <div class="voice-hold-layer" :class="{ active: holdingVoice, transcribing }"
             @pointerdown.prevent="onHoldStart" @pointerup.prevent="onHoldEnd" @pointercancel="onHoldEnd" @contextmenu.prevent>
-            <span v-if="holdingVoice">松开结束</span>
+            <span v-if="holdingVoice">松开 结束</span>
+            <span v-else-if="transcribing">转写中…</span>
           </div>
-        </div>
-        <div v-if="voiceHint" class="voice-hint">
-          <span class="voice-dot" />{{ voiceHint }}
-          <span v-if="interimText" class="voice-interim">{{ interimText }}</span>
         </div>
         <div class="composer-foot">
           <span class="foot-tip-desktop">Enter 发送 · Shift + Enter 换行 · 长按空格或按住按钮语音输入</span>
-          <span class="foot-tip-mobile">轻点输入 · 长按输入框说话</span>
           <div class="composer-actions">
             <span v-if="aiStage" class="muted">{{ aiStage }}</span>
             <button

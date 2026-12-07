@@ -37,16 +37,15 @@ main { height: calc(100vh - 72px); }
 /* AI 消息按 markdown 渲染，需要正常的块级间距；用户气泡仍是纯文本，保留 pre-wrap */
 .assistant .message-text { white-space: normal; }.assistant .message-text p { margin: 0 0 8px; }.assistant .message-text p:last-child { margin-bottom: 0; }.assistant .message-text ol, .assistant .message-text ul { margin: 0 0 8px; padding-left: 22px; }.assistant .message-text ol:last-child, .assistant .message-text ul:last-child { margin-bottom: 0; }.assistant .message-text li { margin-bottom: 3px; }.assistant .message-text code { padding: 1px 5px; border-radius: 4px; background: #e4ece8; font-family: ui-monospace, monospace; font-size: 12px; }.assistant .message-text strong { color: #173f36; }
 .composer { padding: 18px max(28px, 8vw) 22px; border-top: 1px solid #e6e2d8; background: rgba(249,248,243,.9); }.composer.disabled { opacity: .68; }.composer-foot { max-width: 800px; margin: 9px auto 0; display: flex; align-items: center; justify-content: space-between; color: #929a97; font-size: 11px; }.composer-actions { display: flex; gap: 8px; }
-.voice-hint { max-width: 800px; margin: 8px auto 0; display: flex; align-items: center; gap: 8px; color: #a06d16; font-size: 12px; }
 /* 题目上方的「考点 3/18」：比 message-label 低调，中文不适合大写字距 */
-.focus-label { color: #8b9390; font-size: 11px; font-weight: 600; letter-spacing: 0; }.voice-dot { width: 8px; height: 8px; border-radius: 50%; background: #d9534f; animation: voice-pulse 1s ease-in-out infinite; }.voice-interim { color: #79827f; }
+.focus-label { color: #8b9390; font-size: 11px; font-weight: 600; letter-spacing: 0; }
 /* AI 回复下方的朗读按钮：喇叭/暂停/继续用同一套填充 SVG，圆形图标键，不再混 emoji */
 .speak-btn { margin-top: 10px; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border: 1px solid #dfddd5; border-radius: 50%; background: #fff; color: #6b7671; cursor: pointer; transition: .15s ease; }.speak-icon { display: block; width: 15px; height: 15px; fill: currentColor; }.speak-btn:hover { border-color: #c8dcd4; background: #f3f8f5; color: #173f36; }.speak-btn.active { border-color: #c8dcd4; background: #e4ece8; color: #173f36; }
 /* 配置面板里的开关行 */
 .switch-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }.switch-row label { margin-top: 0; }.switch-row-right { display: flex; align-items: center; gap: 8px; }
 /* 暂停时倒计时冻住，颜色变灰以示"没在走" */
 .timer.paused { color: #929a97; }
-@keyframes voice-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .25; } }/* 必须是 flex 而不是 block：naive-ui 的 .n-input 本身是 flex 容器，
+/* 必须是 flex 而不是 block：naive-ui 的 .n-input 本身是 flex 容器，
    改成 block 会让内部的 .n-input-wrapper 塌成 24px，placeholder 宽度变成 0，
    中文于是在 0 宽容器里每字换行、重叠成一坨灰块。 */
 .composer > .composer-input { display: flex; max-width: 800px; margin: auto; position: relative; }
@@ -459,7 +458,6 @@ main { height: calc(100vh - 72px); height: calc(100dvh - 72px); }
 
 /* 手机端微信式语音层：盖在输入框上接收长按手势，桌面不显示 */
 .voice-hold-layer { display: none; }
-.foot-tip-mobile { display: none; }
 
 /* 手机端：输入框仿微信，长按输入框说话、轻点回到键盘 */
 @media (max-width: 850px) {
@@ -477,18 +475,18 @@ main { height: calc(100vh - 72px); height: calc(100dvh - 72px); }
     justify-content: center;
     border-radius: 10px;
     color: #173f36;
-    font-size: 13px;
+    font-size: 15px;
     user-select: none;
     -webkit-user-select: none;
     -webkit-touch-callout: none;
     touch-action: none;
   }
-  .voice-hold-layer.active { background: rgba(23, 63, 54, .07); }
+  .voice-hold-layer.active,
+  .voice-hold-layer.transcribing { background: #e3e2dc; }
   /* 键盘弹出（输入框聚焦）后让出输入框，恢复光标与文字选择 */
   .composer-input:focus-within .voice-hold-layer { display: none; }
   .composer-actions .voice-btn { display: none; }
   .foot-tip-desktop { display: none; }
-  .foot-tip-mobile { display: inline; }
 }
 
 /* 更窄的机型：品牌只留图标和主标题 */
