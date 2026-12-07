@@ -30,15 +30,9 @@
       }
       #splash.splash-hide { opacity: 0; visibility: hidden; }
       .splash-mark {
-        width: 76px;
-        height: 76px;
-        display: grid;
-        place-items: center;
-        border-radius: 20px;
-        background: #173f36;
-        color: #f6f5ef;
-        font-size: 38px;
-        font-weight: 800;
+        width: 84px;
+        height: 84px;
+        border-radius: 22px;
         box-shadow: 0 14px 30px rgba(23, 63, 54, .22);
         animation: splash-breathe 1.8s ease-in-out infinite;
       }
@@ -60,7 +54,7 @@
   <body>
     <div id="app"></div>
     <div id="splash" aria-hidden="true">
-      <div class="splash-mark">面</div>
+      <img class="splash-mark" src="/icons/icon-192.png" width="84" height="84" alt="" />
       <div class="splash-name">面试演练台</div>
       <div class="splash-bar"><span></span></div>
       <p class="splash-tip">正在准备演练环境…</p>

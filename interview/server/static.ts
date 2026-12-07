@@ -32,7 +32,9 @@ export function serveStatic(response: ServerResponse, pathname: string): void {
   const ext = path.extname(file);
   // index.html 必须每次回源：它指向带哈希的资源文件名，缓存住就会一直加载旧版页面，
   // 表现是「改了代码但页面没变」。带哈希的 js/css 内容变了文件名就变，可以长缓存。
-  const cacheControl = ext === ".html" || MUTABLE_FILES.has(relative) ? "no-cache" : "public, max-age=31536000, immutable";
+  // 图标文件名固定又要能换新，同样不能长缓存。
+  const mutable = ext === ".html" || MUTABLE_FILES.has(relative) || relative.startsWith("icons/");
+  const cacheControl = mutable ? "no-cache" : "public, max-age=31536000, immutable";
   response.writeHead(200, { "Content-Type": MIME[ext] || "application/octet-stream", "Cache-Control": cacheControl });
   fs.createReadStream(file).pipe(response);
 }

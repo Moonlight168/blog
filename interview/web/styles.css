@@ -470,6 +470,17 @@ main { height: calc(100vh - 72px); height: calc(100dvh - 72px); }
   .review-page .n-spin-content { min-height: 46dvh; }
 }
 
+/* 复习页：题库读取期间，加载指示居中显示在「分类 / 章节」两个下拉框内 */
+.review-bar .n-base-selection { position: relative; }
+.review-bar .n-base-selection .n-base-loading {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: 18px;
+  height: 18px;
+  z-index: 2;
+}
+
 /* 发现新版本时的底部提示条 */
 .app-update {
   position: fixed;
