@@ -474,8 +474,12 @@ main { height: calc(100vh - 72px); height: calc(100dvh - 72px); }
 .review-bar .n-base-selection { position: relative; }
 .review-bar .n-base-selection .n-base-loading {
   position: absolute;
-  inset: 0;
-  margin: auto;
+  left: 50%;
+  top: 50%;
+  right: auto;
+  bottom: auto;
+  margin: 0;
+  transform: translate(-50%, -50%);
   width: 18px;
   height: 18px;
   z-index: 2;
