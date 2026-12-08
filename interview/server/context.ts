@@ -45,6 +45,14 @@ export const archiveWriter = createArchive({
 /** 同一会话的消息串行处理；暂停/丢弃也要先看它。跨路由共享，故放在这里。 */
 export const sessionLocks = new Set<string>();
 
+/**
+ * 正在跑的那一轮请求（按会话 id）。
+ *
+ * 手机切后台、锁屏时连接会断，但不该把这一轮丢掉：服务端继续跑完并落库，
+ * 前端回到前台拉一次记录就能补上。只有显式「停止生成」走 cancel 接口才真的中断。
+ */
+export const interviewRuns = new Map<string, AbortController>();
+
 let archiveTail: Promise<void> = Promise.resolve();
 
 async function acquireArchiveLock(): Promise<() => void> {

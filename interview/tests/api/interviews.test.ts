@@ -158,6 +158,14 @@ test("删除单题时连同该题的题目、回答、点评与追问一起删�
   assert.deepEqual(deletedMessages, [8, 9, 10, 11], "删的是第二题整块，跳过的题和第一题不受影响");
 });
 
+test("停止生成：这一轮没在跑时也安全返回", async (t) => {
+  DatabaseSync.statement = () => { throw new Error("取消不该查数据库"); };
+  const base = await serveRoutes(t, routes);
+  const response = await fetch(base + API.interviewCancel("cancel-test"), { method: "POST" });
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { cancelled: false });
+});
+
 test("面试结束后不能再点下一题，接口直接拒绝", async (t) => {
   DatabaseSync.statement = (sql) => {
     if (sql.startsWith("SELECT * FROM sessions")) return { get: () => ({

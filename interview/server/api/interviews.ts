@@ -18,7 +18,7 @@ import { attemptMessageIds, followupsByAttempt } from "../modules/interview/tran
 import { listRealInterviews, readRealInterview } from "../modules/interview/real.ts";
 import {
   HR_CHAPTER, HR_SERIES, agent, archive, attemptStats, averageScore,
-  db, focusPayload, messagesFor, persistTurn, piAgent, prepareGeneration, questionIndex,
+  db, focusPayload, interviewRuns, messagesFor, persistTurn, piAgent, prepareGeneration, questionIndex,
   rowToSession, ruleSnapshot, sessionLocks, listAttempts,
 } from "../context.ts";
 
@@ -224,6 +224,8 @@ export default [
       const id = params.id;
       if (sessionLocks.has(id)) throw new HttpError(409, "当前会话正在处理上一条消息，请稍后重试");
       sessionLocks.add(id);
+      // 先建好中断句柄：校验阶段抛错时 finally 也要能引用到它
+      const requestController = new AbortController();
 
       let streamResponse = body.stream === true;
       try {
@@ -234,9 +236,9 @@ export default [
         // 结束后不能再出题或收尾，但可以继续追问（答疑不评分、不归档）
         if (session.status !== "active" && body.action) throw new HttpError(409, "面试已结束");
 
-        const requestController = new AbortController();
-        request.once("aborted", () => requestController.abort());
-        response.once("close", () => { if (!response.writableEnded) requestController.abort(); });
+        // 客户端断开（手机切后台、锁屏）不再中断这一轮：模型继续跑完并落库，
+        // 前端回到前台拉一次记录就能补上点评与答案。真正的「停止生成」走 /cancel。
+        interviewRuns.set(id, requestController);
         const emit = (event: unknown) => {
           if (!streamResponse || response.destroyed || response.writableEnded) return;
           if (!response.headersSent) response.writeHead(200, { "Content-Type": "application/x-ndjson; charset=utf-8", "Cache-Control": "no-store", Connection: "keep-alive" });
@@ -276,19 +278,25 @@ export default [
         const payload = { session: result.session, messages: messagesFor(session.id) };
         emit({ type: EVENT.result, data: payload });
         if (streamResponse) {
-          if (!response.headersSent) response.writeHead(200, { "Content-Type": "application/x-ndjson; charset=utf-8", "Cache-Control": "no-store" });
-          response.end();
+          if (!response.destroyed) {
+            if (!response.headersSent) response.writeHead(200, { "Content-Type": "application/x-ndjson; charset=utf-8", "Cache-Control": "no-store" });
+            response.end();
+          }
           return { handled: true };
         }
         return payload;
       } catch (error) {
         if (streamResponse) {
-          if (!response.headersSent) response.writeHead(200, { "Content-Type": "application/x-ndjson; charset=utf-8", "Cache-Control": "no-store" });
-          response.end(`${JSON.stringify({ type: EVENT.error, error: (error as Error).message || "AI 处理失败" })}\n`);
+          if (!response.destroyed) {
+            if (!response.headersSent) response.writeHead(200, { "Content-Type": "application/x-ndjson; charset=utf-8", "Cache-Control": "no-store" });
+            response.end(`${JSON.stringify({ type: EVENT.error, error: (error as Error).message || "AI 处理失败" })}\n`);
+          }
           return { handled: true };
         }
         throw error;
       } finally {
+        // 只有仍是自己那双才删：并发被拒的请求不该把别人的登记抹掉
+        if (interviewRuns.get(id) === requestController) interviewRuns.delete(id);
         sessionLocks.delete(id);
       }
     },
@@ -303,6 +311,16 @@ export default [
     method: "POST",
     pattern: PATTERN.interviewResume,
     handler: ({ params }) => setPaused(params.id, true),
+  },
+  {
+    /** 停止生成：中断正在跑的这一轮模型调用，这一轮不落库、不扣分 */
+    method: "POST",
+    pattern: PATTERN.interviewCancel,
+    handler: ({ params }) => {
+      const run = interviewRuns.get(params.id);
+      run?.abort(new Error("已取消本次 AI 处理"));
+      return { cancelled: Boolean(run) };
+    },
   },
   {
     /** 结束面试时选择「不保存」：丢弃这场会话记录（题目与回答已归档，不受影响） */

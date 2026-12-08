@@ -17,6 +17,8 @@ const sending = ref(false);
 const pendingAction = ref<"" | "next" | "end" | "reveal" | "send">("");
 const aiStage = ref("");
 const activeRequest = ref<AbortController | null>(null);
+/** 用户点了「停止生成」：等待服务端收尾的轮询要停下来 */
+const stopRequested = ref(false);
 const resumeDir = ref("");
 const savingDir = ref(false);
 /** 服务器没有图形界面时，隐藏「浏览」，直接手填路径 */
@@ -756,11 +758,56 @@ async function start() {
   finally { sending.value = false; }
 }
 
+/** 服务端已经写下这条消息之后的新内容，说明这一轮落库完成 */
+function hasNewMessages(messages: Message[], lastMessageId: number) {
+  return messages.some((item) => (item.id ?? 0) > lastMessageId);
+}
+
+/**
+ * 手机切后台、锁屏会掐断连接，但服务端不会跟着停：这一轮仍会跑完并落库。
+ * 这里等它写完再把服务端记录拉回来，用户不用重发，也不会看到「网络中断」。
+ */
+async function waitForServerTurn(lastMessageId: number): Promise<boolean> {
+  aiStage.value = "连接中断，正在等服务端把这一轮处理完…";
+  // 3 秒一次；页面在后台时定时器会被节流，回到前台会自然继续查
+  for (let attempt = 0; attempt < 40; attempt += 1) {
+    if (stopRequested.value) return false;
+    const id = session.value?.id;
+    if (!id) return false;
+    const data = await api<{ session: Session; messages: Message[] }>(API.interview(id)).catch(() => null);
+    if (data && hasNewMessages(data.messages, lastMessageId)) {
+      session.value = data.session;
+      messages.value = data.messages;
+      if (!["active", "paused"].includes(data.session.status)) localStorage.removeItem("interview-session");
+      await scrollBottom();
+      return true;
+    }
+    await new Promise((resolve) => window.setTimeout(resolve, 3_000));
+  }
+  return false;
+}
+
+/** 停止生成：先让服务端中断这一轮，再断本地的流；顺序反了服务端会把结果写完 */
+async function stopGenerating() {
+  const id = session.value?.id;
+  if (!id) return;
+  stopRequested.value = true;
+  try { await api(API.interviewCancel(id), { method: "POST" }); } catch { /* 没在跑或已结束，本地照样断 */ }
+  activeRequest.value?.abort();
+}
+
 /** 返回是否成功，调用方（如结束确认弹窗）据此决定要不要关窗。 */
 async function submit(body: Record<string, unknown>, restoreDraft?: () => void) {
   if (!session.value || sending.value) return false;
   sending.value = true;
+  stopRequested.value = false;
   let streamedText = "";
+  // 失败恢复时要判断「服务端有没有写下这一轮」，所以发之前先记住当前最后一条消息
+  const lastMessageId = messages.value.reduce((max, item) => Math.max(max, item.id ?? 0), 0);
+  // 切后台时系统会掐断连接：记一下，失败后按「服务端还在跑」处理
+  let hiddenDuringRequest = false;
+  const watchVisibility = () => { if (document.visibilityState === "hidden") hiddenDuringRequest = true; };
+  document.addEventListener("visibilitychange", watchVisibility);
   // 自己发的消息先上屏：等模型整轮跑完才出现，看起来就像「没发出去」。
   // 成功后整体换成服务端返回的 messages，失败时随 pending 一起回滚。
   const localMessage: Message | null = typeof body.content === "string" && body.content.trim()
@@ -816,6 +863,8 @@ async function submit(body: Record<string, unknown>, restoreDraft?: () => void) 
     messages.value = messages.value
       .filter((item) => !(item.pending && item.role === "assistant"))
       .map((item) => (item.pending ? { ...item, pending: false } : item));
+    // 切后台导致的断连不算失败：服务端还在跑，等它写完直接显示
+    if (hiddenDuringRequest && !activeRequest.value?.signal.aborted && await waitForServerTurn(lastMessageId)) return true;
     toast.error((error as Error).name === "AbortError" ? "已取消本次 AI 处理" : (error as Error).message);
     // 用服务端的真实记录覆盖，界面才会和 AI 的上下文一致
     const synced = await syncMessages();
@@ -825,7 +874,7 @@ async function submit(body: Record<string, unknown>, restoreDraft?: () => void) 
     if (!saved) restoreDraft?.();
     return false;
   }
-  finally { sending.value = false; aiStage.value = ""; activeRequest.value = null; }
+  finally { document.removeEventListener("visibilitychange", watchVisibility); sending.value = false; aiStage.value = ""; activeRequest.value = null; }
 }
 
 async function send(value = draft.value) {
@@ -1061,7 +1110,7 @@ onBeforeUnmount(() => { window.clearInterval(timer); activeRequest.value?.abort(
             <n-button :disabled="!active || sending || pausing" @click="endConfirmOpen = true">结束</n-button>
             <n-button :class="{ 'btn-loading': pendingAction === 'reveal' }" :disabled="!active || sending || pausing || !session?.currentQuestion || Boolean(session.currentQuestion?.revealed)" :loading="pendingAction === 'reveal'" @click="act('reveal')">查看答案</n-button>
             <n-button :class="{ 'btn-loading': pendingAction === 'next' }" :disabled="!active || sending || pausing" :loading="pendingAction === 'next'" @click="act('next')">下一题</n-button>
-            <n-button v-if="activeRequest" type="warning" :disabled="activeRequest.signal.aborted" @click="activeRequest?.abort()">停止生成</n-button>
+            <n-button v-if="activeRequest" type="warning" :disabled="activeRequest.signal.aborted" @click="stopGenerating">停止生成</n-button>
             <n-button v-else type="primary" :class="{ 'btn-loading': pendingAction === 'send' }" :disabled="!session || paused || !draft.trim() || pausing" :loading="pendingAction === 'send'" @click="send()">发送</n-button>
           </div>
         </div>

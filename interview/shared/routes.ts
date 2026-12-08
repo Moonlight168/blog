@@ -34,6 +34,8 @@ export const API = {
   interviewMessages: (id: string) => `/api/interviews/${id}/messages`,
   interviewPause: (id: string) => `/api/interviews/${id}/pause`,
   interviewResume: (id: string) => `/api/interviews/${id}/resume`,
+  /** 停止生成：中断服务端这一轮，不落库、不扣分 */
+  interviewCancel: (id: string) => `/api/interviews/${id}/cancel`,
   interviewDiscard: (id: string) => `/api/interviews/${id}/discard`,
   /** 逐题点评与归档链接。面试进行中的轮询用 interview(id)，不用这个。 */
   interviewReport: (id: string) => `/api/interviews/${id}/report`,
@@ -73,6 +75,7 @@ export const PATTERN = {
   interviewMessages: "/api/interviews/:id/messages",
   interviewPause: "/api/interviews/:id/pause",
   interviewResume: "/api/interviews/:id/resume",
+  interviewCancel: "/api/interviews/:id/cancel",
   interviewDiscard: "/api/interviews/:id/discard",
   interviewReport: "/api/interviews/:id/report",
   interviewArchiveAnswer: "/api/interviews/:id/answers/:index/archive",
