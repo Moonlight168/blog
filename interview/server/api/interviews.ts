@@ -14,7 +14,7 @@ import { discardInterviewSession } from "../modules/interview/discard.ts";
 import { deleteAgentSession } from "../agent/session.ts";
 import { removeWorkspace, workspacePathOf } from "../agent/workspace.ts";
 import { advanceInterview, handleInterviewFollowup, handleInterviewMessage, revealAnswer } from "../modules/interview/flow.ts";
-import { followupsByAttempt } from "../modules/interview/transcript.ts";
+import { attemptMessageIds, followupsByAttempt } from "../modules/interview/transcript.ts";
 import { listRealInterviews, readRealInterview } from "../modules/interview/real.ts";
 import {
   HR_CHAPTER, HR_SERIES, agent, archive, attemptStats, averageScore,
@@ -329,7 +329,7 @@ export default [
   },
   {
     /**
-     * 删除单题记录：只删本场的作答历史。
+     * 删除单题记录：连同这道题的题目、我的回答、点评、标准答案与追问一起删。
      * 已归档进知识库的题目与私有答题记录不动，和「删除本场记录」的口径一致。
      */
     method: "DELETE",
@@ -338,8 +338,22 @@ export default [
       const session = requireSession(params.id);
       // 进行中的场次删单题会让后续出题的上下文对不上，结束后再删
       if (session.status === "active") throw new HttpError(409, "面试进行中，结束后才能删除单题记录");
-      const result = db.prepare("DELETE FROM attempts WHERE id=? AND session_id=?").run(Number(params.attemptId), session.id);
-      if (!result.changes) throw new HttpError(404, "作答记录不存在");
+      const attemptId = Number(params.attemptId);
+      const attemptIds = asRows<{ id: number }>(db.prepare("SELECT id FROM attempts WHERE session_id=? ORDER BY id").all(session.id))
+        .map((row) => Number(row.id));
+      const attemptIndex = attemptIds.indexOf(attemptId);
+      if (attemptIndex < 0) throw new HttpError(404, "作答记录不存在");
+      // 消息按题块清掉，后面的追问才不会因为少了一条记录而错位挂到别的题上
+      const messageIds = attemptMessageIds(messagesFor(session.id), attemptIds.length, attemptIndex);
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        for (const id of messageIds) db.prepare("DELETE FROM messages WHERE id=?").run(id);
+        db.prepare("DELETE FROM attempts WHERE id=?").run(attemptId);
+        db.exec("COMMIT");
+      } catch (error) {
+        db.exec("ROLLBACK");
+        throw error;
+      }
       return { deleted: true };
     },
   },

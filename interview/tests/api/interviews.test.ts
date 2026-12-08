@@ -124,6 +124,40 @@ test("追问挂在对应的题目下，但不计入评分与归档", async (t) =
   assert.equal(report.questionCount, 1);
 });
 
+test("删除单题时连同该题的题目、回答、点评与追问一起删掉", async (t) => {
+  const message = (id: number, role: string, kind: string, content: string) => ({ id, role, kind, content, payload: null });
+  const messages = [
+    message(1, "assistant", "question", "第一题"),
+    message(2, "user", "text", "第一题的回答"),
+    message(3, "assistant", "evaluation", "第一题点评"),
+    message(4, "assistant", "answer", "第一题标准答案"),
+    message(5, "user", "text", "第一题的追问"),
+    message(6, "assistant", "followup", "第一题追问的回答"),
+    // 跳过、没作答的题：没有 answer 消息，也不产生 attempt
+    message(7, "assistant", "question", "跳过的题"),
+    message(8, "assistant", "question", "第二题"),
+    message(9, "user", "text", "第二题的回答"),
+    message(10, "assistant", "evaluation", "第二题点评"),
+    message(11, "assistant", "answer", "第二题标准答案"),
+  ];
+  const deletedMessages: number[] = [];
+  let deletedAttempt: number | null = null;
+  DatabaseSync.statement = (sql) => {
+    if (sql.startsWith("SELECT * FROM sessions")) return { get: () => ({ id: "delete-attempt-test", status: "completed" }) };
+    if (sql.startsWith("SELECT id FROM attempts")) return { all: () => [{ id: 5 }, { id: 9 }] };
+    if (sql.startsWith("DELETE FROM messages")) return { run: (id) => { deletedMessages.push(Number(id)); } };
+    if (sql.startsWith("DELETE FROM attempts")) return { run: (id) => { deletedAttempt = Number(id); } };
+    if (sql.includes("FROM messages")) return { all: () => messages };
+    throw new Error(`未预期的查询：${sql}`);
+  };
+  const base = await serveRoutes(t, routes);
+  const response = await fetch(base + API.interviewAttemptDelete("delete-attempt-test", 9), { method: "DELETE" });
+  const body = await response.text();
+  assert.equal(response.status, 200, body);
+  assert.equal(deletedAttempt, 9);
+  assert.deepEqual(deletedMessages, [8, 9, 10, 11], "删的是第二题整块，跳过的题和第一题不受影响");
+});
+
 test("面试结束后不能再点下一题，接口直接拒绝", async (t) => {
   DatabaseSync.statement = (sql) => {
     if (sql.startsWith("SELECT * FROM sessions")) return { get: () => ({

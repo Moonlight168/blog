@@ -154,7 +154,7 @@ onMounted(async () => { try { detail.value = await api(API.interviewReport(Strin
                     <n-button size="tiny" quaternary :disabled="deletingAttemptId === attempt.id" title="删除这道题的历史记录">删除</n-button>
                   </template>
                   <div class="confirm-body">
-                    <p>这道题的记录将从本场历史中删除，无法恢复。</p>
+                    <p>这道题的题目、我的回答、点评与追问将一起删除，无法恢复。</p>
                     <p>已归档的题库与答题历史不受影响。</p>
                   </div>
                 </n-popconfirm>
