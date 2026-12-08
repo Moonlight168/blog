@@ -268,6 +268,13 @@ const shared: Route[] = [
       const abortOnDisconnect = () => { if (!response.writableEnded) controller.abort(); };
       response.on("close", abortOnDisconnect);
 
+      /**
+       * 模型在思考、调用工具时可能几十秒不吐一个字。手机网络（4G / 校园网 NAT）
+       * 会把这么久没数据的连接判成僵死并掐断，前端拿到的就是 "Failed to fetch"。
+       * 每 5 秒发一个空事件只是为了保持连接活跃，前端会忽略它。
+       */
+      const heartbeat = streaming ? setInterval(() => emit({ type: "ping" }), 5_000) : undefined;
+
       try {
         const payload = await reviseFlow(kind, body, emit, controller.signal);
         if (streaming) {
@@ -283,6 +290,7 @@ const shared: Route[] = [
         if (!response.headersSent) response.writeHead(200, { "Content-Type": "application/x-ndjson; charset=utf-8", "Cache-Control": "no-store" });
         response.end(`${JSON.stringify({ type: EVENT.error, error: (error as Error).message || "AI 处理失败" })}\n`);
       } finally {
+        if (heartbeat) clearInterval(heartbeat);
         response.off("close", abortOnDisconnect);
       }
     },
