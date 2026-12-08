@@ -6,6 +6,15 @@ import { API, type DocumentKind } from "../../shared/routes.ts";
 import { EVENT } from "../../shared/events.ts";
 
 /**
+ * 后台还在改稿的文档键。
+ *
+ * 改稿途中切走导航时请求不中断（见 revise 的说明），它完成后会往 localStorage 写结果；
+ * 回到页面靠这个集合判断「要不要等一份还没回来的回复」。放在模块级，卸载后的旧请求
+ * 与重新挂载的新实例才能看到同一份状态。
+ */
+const backgroundRevising = new Set<string>();
+
+/**
  * 两个编辑页共用的那一套：未保存语义、版本栈、对话 + 流式改稿、放弃改动、历史面板状态。
  *
  * 原先这些在 ResumeEditor 和 SelfIntro 里各写一遍（两页 59 个 script 成员里 43 个同名），
@@ -89,6 +98,7 @@ export function useDocumentEditor({ kind, afterRestore, afterRevise, previewComm
     uncommitted.value = next.uncommitted;
     resetVersions(next.content);
     loadChat();
+    followBackgroundRevise();
   }
 
   // ---- 边改边落盘 ----
@@ -285,12 +295,43 @@ export function useDocumentEditor({ kind, afterRestore, afterRevise, previewComm
     }
   }
 
-  watch(chatLog, () => {
-    if (!file.value) return;
-    try {
-      localStorage.setItem(chatKey(), JSON.stringify(chatLog.value));
-    } catch { /* 配额满不该影响正在进行的对话 */ }
-  }, { deep: true });
+  /**
+   * 把对话记录写进 localStorage。
+   *
+   * 参数带 key：后台改稿完成时，旧组件的 watch 已经随组件销毁停了，
+   * 只能在 finally 里显式调一次，而且必须写回它当初对应的那份文件。
+   */
+  function persistChat(key = chatKey()) {
+    try { localStorage.setItem(key, JSON.stringify(chatLog.value)); }
+    catch { /* 配额满不该影响正在进行的对话 */ }
+  }
+
+  watch(chatLog, () => persistChat(), { deep: true });
+
+  /**
+   * 回到页面时如果上一轮的改稿还在后台跑，每 2 秒看一次结果是否已经落盘；
+   * 落了就读回来接手显示，否则用户会以为回复丢了。
+   */
+  let followTimer: ReturnType<typeof setInterval> | undefined;
+  function followBackgroundRevise() {
+    const key = chatKey();
+    if (followTimer || !backgroundRevising.has(key)) return;
+    followTimer = setInterval(() => {
+      if (backgroundRevising.has(key)) return;
+      if (followTimer) clearInterval(followTimer);
+      followTimer = undefined;
+      // 用户回来后又发起了新一轮，别拿旧结果盖掉正在进行的这一轮
+      if (!revising.value) loadChat();
+    }, 2_000);
+  }
+  onScopeDispose(() => { if (followTimer) clearInterval(followTimer); });
+
+  /** 从后台切回前台时，把旧页面可能写进 localStorage 的新记录读回来 */
+  function onVisible() {
+    if (document.visibilityState === "visible" && file.value && !revising.value) loadChat();
+  }
+  document.addEventListener("visibilitychange", onVisible);
+  onScopeDispose(() => document.removeEventListener("visibilitychange", onVisible));
 
   // ---- 让 AI 改（流式）----
   const revising = ref(false);
@@ -311,8 +352,8 @@ export function useDocumentEditor({ kind, afterRestore, afterRevise, previewComm
   /** 中断这次改稿；没在改就什么都不做 */
   let reviseAbort: AbortController | null = null;
   function abortRevise() { reviseAbort?.abort(); }
-  // 离开编辑页（切走路由）时把等待中的请求一并停掉，否则它会挂着直到超时
-  onScopeDispose(abortRevise);
+  // 切走路由**不**中断改稿：模型往往是改到一半被打断的，半截稿子和丢失的回复
+  // 比多等几十秒更糟。请求完成后会把结果写进 localStorage，回来能读到（见 backgroundRevising）。
 
   /**
    * 改完之后把盘上真实的样子读回来；返回**盘上是不是真的跟编辑器不一样**。
@@ -348,6 +389,9 @@ export function useDocumentEditor({ kind, afterRestore, afterRevise, previewComm
     reviseAbort = controller;
     const requestedFile = file.value;
     const requestedContent = content.value;
+    // 请求结束后（哪怕组件已经销毁、watch 停了）要写回它对应的那份文件，先把 key 固定下来
+    const requestKey = chatKey();
+    backgroundRevising.add(requestKey);
     revising.value = true;
     reviseProgress.value = "正在读文档…";
     const before = content.value;
@@ -392,7 +436,10 @@ export function useDocumentEditor({ kind, afterRestore, afterRevise, previewComm
         action: data.action,
         text: replyText ? replyText(ctx) : defaultReplyText(ctx),
       });
-      if (streamed || changed) await afterRevise?.(changed);
+      if (streamed || changed) {
+        // 组件可能已经卸载（切走导航），页面侧的回调失败不该把成功当失败
+        try { await afterRevise?.(changed); } catch { /* 预览刷新失败不影响这轮回复 */ }
+      }
       return { changed, before };
     } catch (error) {
       // 「点停止」和「真的失败」都要走这里重新读盘：模型是**直接改文件**的，
@@ -410,6 +457,10 @@ export function useDocumentEditor({ kind, afterRestore, afterRevise, previewComm
       // 两句一起赋值，Vue 会合并成一次渲染 —— 不会闪一个空气泡
       revising.value = false;
       reviseProgress.value = "";
+      backgroundRevising.delete(requestKey);
+      // 切走导航时组件的 watch 已经停了，这里的显式保存是回复不丢的关键。
+      // 同一实例里换了文件就跳过 —— 那时 chatLog 已经是另一份的记录了
+      if (file.value === requestedFile) persistChat(requestKey);
     }
   }
 
