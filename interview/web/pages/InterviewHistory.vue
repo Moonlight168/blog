@@ -3,11 +3,12 @@ import { computed, onMounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { NButton, NDatePicker, NEmpty, NPopconfirm, NSelect, NSpin, NTag, useMessage } from "naive-ui";
 import { api } from "../api";
-import { SCORE_BANDS, durationLabel, personLabel, resumeLabel, statLabel, timeLabel, topicLabel } from "../lib/format";
+import { SCORE_BANDS, durationLabel, personLabel, resumeLabel, sessionLabel, statLabel, timeLabel } from "../lib/format";
 import { API } from "../../shared/routes.ts";
 
 interface Row {
   id: string; series: string; chapterPath: string; resumePath: string; mode: string; status: string;
+  jdPath?: string; resumeFocus?: string;
   startedAt: string; durationMinutes: number; completedCount: number;
   questionCount: number; archivedCount: number; averageScore: number | null;
   /** session = 演练台生成的模拟面试；real = src/private 下本人记录的真实面试 */
@@ -193,7 +194,7 @@ function resetFilters() {
             </div>
           </div>
           <h3 v-if="isReal(row)">{{ row.company }}<span v-if="row.role"> · {{ row.role }}</span></h3>
-          <h3 v-else>{{ topicLabel(row.series, row.chapterPath) }}</h3>
+          <h3 v-else>{{ sessionLabel(row) }}</h3>
           <p v-if="isReal(row)">本人记录</p>
           <p v-else>{{ resumeLabel(row.resumePath) }}<span v-if="row.durationMinutes"> · {{ durationLabel(row.durationMinutes) }}</span></p>
           <strong v-if="isReal(row)">共 {{ row.fileCount }} 份材料</strong>

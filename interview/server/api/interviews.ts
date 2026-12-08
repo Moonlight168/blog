@@ -124,6 +124,7 @@ export default [
     pattern: API.interviews,
     handler: () => {
       const rows = db.prepare(`SELECT id,series,chapter_path AS chapterPath,resume_path AS resumePath,mode,status,
+        jd_path AS jdPath,resume_focus AS resumeFocus,
         started_at AS startedAt,ended_at AS endedAt,duration_minutes AS durationMinutes,
         completed_count AS completedCount FROM sessions ORDER BY started_at DESC`).all();
       const stats = attemptStats(new Set(rows.map((row) => String(row.id))));
