@@ -95,7 +95,8 @@ function answerSceneBlock(session: SessionWithFocus): string {
     + `每条二级补充只写一个事实、命令或例子，尽量简短，不要用分号把多个概念挤在一行。\n`
     + `反例（太挤）：1. **对象与 GC**：新对象先在 Eden 分配，Survivor 间复制，达到年龄阈值后晋升老年代\n`
     + `正例（清楚）：1. **对象分配**：新对象先进入 Eden\n   - 存活对象在 Survivor 间复制，年龄达标后晋升老年代\n`;
-  if (session.mode === "jd" && session.resumeFocus !== "project") {
+  // 只有「简历深挖」才按方向圈定板块：选了具体岗位就按 JD 正常出题，方向不生效
+  if (session.mode === "jd" && isResumeDeepDive(session) && session.resumeFocus !== "project") {
     return `答案按面试现场口述来写：先给结论，再讲 2 到 3 个关键点（原理、区别），最后落到一个典型场景或坑；`
       + `每个要点写成能直接说出口的完整短句，核心点不超过 3 个，方便记忆。\n` + readable;
   }
@@ -119,9 +120,12 @@ export function isResumeDeepDive(session: SessionWithFocus): boolean {
   return baseName.replace(/\.[^.]+$/u, "") === RESUME_DEEP_DIVE_NAME;
 }
 
-/** 简历深挖的聚焦方向：技能看专业技能板块（出八股题），项目看实习/项目经历板块 */
+/**
+ * 简历深挖的聚焦方向：技能看专业技能板块（出八股题），项目看实习/项目经历板块。
+ * 选了具体岗位时不限板块（按 JD 正常考察），这条约束不注入。
+ */
 function resumeScopeBlock(session: SessionWithFocus): string {
-  if (session.mode !== "jd") return "";
+  if (!isResumeDeepDive(session)) return "";
   if (session.resumeFocus === "project") {
     return `本次只考察候选人简历里的「实习与项目经历」部分，其他板块不要问。\n`;
   }
@@ -293,8 +297,8 @@ export class InterviewAgent {
     const jdMode = session.mode === "jd";
     // 简历深挖：目标岗位为空或就是「简历深挖」文件，不注入 JD，只按简历板块出题
     const deepDive = isResumeDeepDive(session);
-    // 技能方向要出八股/原理题，不能滑回项目经历
-    const skillFocus = jdMode && session.resumeFocus !== "project";
+    // 技能方向要出八股/原理题，不能滑回项目经历 —— 同样只在简历深挖时生效
+    const skillFocus = deepDive && session.resumeFocus !== "project";
     const jdExcerpt = deepDive ? "" : session.jdExcerpt;
     // 「不指定章节」的两种：岗位定制（分类也归模型挑）和「全部」（分类由会话定、章节在本分类里挑）
     const openMode = jdMode || !String(session.chapterPath ?? "").trim();
