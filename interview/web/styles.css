@@ -163,8 +163,9 @@ main { height: calc(100vh - 72px); }
 .review-answer ol, .review-answer ul { margin: 0 0 8px; padding-left: 22px; }.review-answer ol:last-child, .review-answer ul:last-child { margin-bottom: 0; }.review-answer li { margin-bottom: 4px; }.review-answer strong { color: #173f36; }.review-answer code { padding: 1px 5px; border-radius: 4px; background: #e8e5da; font-family: ui-monospace, monospace; font-size: 12px; }
 .review-history { margin: 12px 0 0; padding: 12px 16px; border-left: 3px solid #e4c276; border-radius: 0 8px 8px 0; background: #fffaf0; }.history-entry { display: flex; gap: 10px; margin-bottom: 8px; color: #4a5450; font-size: 13px; line-height: 1.7; }.history-entry:last-of-type { margin-bottom: 6px; }.history-empty { margin: 0; font-size: 12px; }.history-blank { color: #a8a29a; font-style: italic; }
 @media (max-width: 850px) { .review-bar { grid-template-columns: 1fr; } }
-/* 自我介绍编辑器：工具条固定在顶，下面三栏各自滚（同聊天区那套 minmax(0,1fr) 的约束） */
-.selfintro { height: 100%; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; overflow: hidden; }
+/* 自我介绍编辑器：工具条 + 写作依据固定在顶，下面三栏各自滚（同聊天区那套 minmax(0,1fr) 的约束）。
+   行数必须和子元素对上：工具栏、写作依据、主体、路径 —— 少一行会让写作依据吃掉整个剩余高度。 */
+.selfintro { height: 100%; display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; overflow: hidden; }
 .si-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
 /* 写作依据：参考简历 + 目标岗位，两栏各占一半，窄屏自动折行 */
 .si-basis { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: -4px 0 12px; }
