@@ -6,6 +6,28 @@ export function topicLabel(series: string, chapterPath: string) {
   return chapter ? `${series}-${chapter.replace(/\.md$/i, "")}` : series;
 }
 
+/** …/jobs/层次智慧生物-AI应用开发工程师.md → 层次智慧生物-AI应用开发工程师 */
+export function jobLabel(jdPath: string) {
+  const file = (jdPath ?? "").split(/[\\/]/).pop() ?? "";
+  return file.replace(/\.[^.]+$/, "");
+}
+
+/** 简历深挖的聚焦方向，与面试配置里的下拉文案保持一致 */
+export function focusLabel(focus: string) {
+  return focus === "project" ? "项目" : "技能";
+}
+
+/**
+ * 模拟面试的卡片标题：
+ * 选了目标岗位 → 岗位定制 - 岗位名；没选（简历深挖）→ 简历深挖 - 方向。
+ * 其他模式（技术面 / 编码 / 书面测评 / 人事）仍按知识分类拼。
+ */
+export function sessionLabel(row: { series: string; chapterPath: string; mode?: string; jdPath?: string; resumeFocus?: string }) {
+  if (row.mode !== "jd") return topicLabel(row.series, row.chapterPath);
+  const job = jobLabel(row.jdPath ?? "");
+  return job ? `岗位定制 - ${job}` : `简历深挖 - ${focusLabel(row.resumeFocus ?? "skill")}`;
+}
+
 /** …/resume/zhangsan/张三-Java后端.html → zhangsan-张三-Java后端（去掉文件后缀） */
 export function resumeLabel(resumePath: string) {
   const parts = (resumePath ?? "").split(/[\\/]/).filter(Boolean);
