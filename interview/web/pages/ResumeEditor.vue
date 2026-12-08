@@ -31,6 +31,11 @@ const pdfError = ref("");
 const stalePreview = ref(false);
 let previewQueued = false;
 
+/** 简历页没有「写作依据」这层选择，调用时就不带 */
+function askAi() {
+  return revise();
+}
+
 const {
   content: html, file, name, filePath,
   uncommitted, flushToDisk,
@@ -537,11 +542,11 @@ onMounted(async () => {
               :autosize="{ minRows: 1, maxRows: 3 }"
               placeholder="Enter 发送，Shift+Enter 换行"
               :disabled="busy"
-              @keydown.enter.exact.prevent="revise"
+              @keydown.enter.exact.prevent="askAi"
             />
             <!-- 停止占的就是发送的位置：改稿期间这一个按钮既是状态也是出口 -->
             <n-button v-if="revising" size="small" @click="abortRevise">停止</n-button>
-            <n-button v-else size="small" type="primary" :disabled="!instruction.trim()" @click="revise">发送</n-button>
+            <n-button v-else size="small" type="primary" :disabled="!instruction.trim()" @click="askAi">发送</n-button>
           </div>
         </aside>
         </template>

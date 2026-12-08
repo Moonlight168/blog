@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { NButton, NInput, NModal, NSelect, NSpin, NTag, NTooltip, useMessage } from "naive-ui";
 import { api } from "../api";
 import { renderMarkdown } from "../lib/markdown";
@@ -121,6 +121,58 @@ onMounted(() => {
 });
 onBeforeUnmount(() => stackQuery?.removeEventListener("change", syncStacked));
 
+// ---- 写作依据：参考简历 + 目标岗位 ----
+
+interface ResumeItem { name: string; path: string; dir: string }
+interface JobItem { name: string; path: string }
+
+const BASIS_RESUME_KEY = "self-intro-basis-resume";
+const BASIS_JOB_KEY = "self-intro-basis-job";
+
+const resumes = ref<ResumeItem[]>([]);
+const jobs = ref<JobItem[]>([]);
+const basisResume = ref("");
+const basisJob = ref("");
+
+/** 当前自我介绍属于哪个人的目录（…/<人>/自我介绍/xxx.md）；识别不出就不过滤 */
+const personDirName = computed(() => filePath.value.match(/([^\\/]+)[\\/]自我介绍[\\/]/)?.[1] ?? "");
+
+const resumeOptions = computed(() => resumes.value
+  .filter((item) => !personDirName.value || item.dir === personDirName.value)
+  .map((item) => ({ label: item.name.split("/").pop()?.replace(/\.md$/i, "") ?? item.name, value: item.path })));
+
+const jobOptions = computed(() => jobs.value.map((item) => ({ label: item.name, value: item.path })));
+
+// 换了稿子 / 换了人之后，原来选的那份简历可能不在候选里了
+watch(personDirName, () => {
+  if (basisResume.value && !resumeOptions.value.some((item) => item.value === basisResume.value)) basisResume.value = "";
+});
+
+watch([basisResume, basisJob], () => {
+  localStorage.setItem(BASIS_RESUME_KEY, basisResume.value);
+  localStorage.setItem(BASIS_JOB_KEY, basisJob.value);
+});
+
+onMounted(async () => {
+  try {
+    const data = await api<{ resumes: ResumeItem[]; jobs: JobItem[] }>(API.settings);
+    resumes.value = data.resumes ?? [];
+    jobs.value = data.jobs ?? [];
+    // 恢复上次的选择；文件已经不在列表里就当没选过
+    const savedResume = localStorage.getItem(BASIS_RESUME_KEY) ?? "";
+    if (resumeOptions.value.some((item) => item.value === savedResume)) basisResume.value = savedResume;
+    const savedJob = localStorage.getItem(BASIS_JOB_KEY) ?? "";
+    if (jobOptions.value.some((item) => item.value === savedJob)) basisJob.value = savedJob;
+  } catch {
+    // 依据读不到不影响改稿，只是这一轮少一层上下文
+  }
+});
+
+/** 带着当前选的简历 / 岗位去改稿（不选就什么都不带） */
+function askAi() {
+  return revise({ resumePath: basisResume.value, jobPath: basisJob.value });
+}
+
 async function load(file = "") {
   // 换文件之前先把还在防抖里的输入落盘：不写就随 content 一起被新文件顶掉
   await flushToDisk();
@@ -202,6 +254,30 @@ onMounted(async () => {
       </div>
     </div>
 
+    <div class="si-basis">
+      <span class="si-basis-label">写作依据</span>
+      <n-select
+        class="si-basis-select"
+        size="small"
+        clearable
+        :value="basisResume || null"
+        :options="resumeOptions"
+        placeholder="参考简历（不选则按稿子现有事实）"
+        :disabled="busy"
+        @update:value="(value: string | null) => { basisResume = value ?? ''; }"
+      />
+      <n-select
+        class="si-basis-select"
+        size="small"
+        clearable
+        :value="basisJob || null"
+        :options="jobOptions"
+        placeholder="目标岗位（可选）"
+        :disabled="busy"
+        @update:value="(value: string | null) => { basisJob = value ?? ''; }"
+      />
+    </div>
+
     <n-spin :show="loading">
       <div ref="bodyEl" class="si-body" :class="{ stacked }" :style="stacked ? splitStyle() : undefined">
         <section class="si-pane">
@@ -261,11 +337,11 @@ onMounted(async () => {
               :autosize="{ minRows: 1, maxRows: 3 }"
               placeholder="Enter 发送，Shift+Enter 换行"
               :disabled="busy"
-              @keydown.enter.exact.prevent="revise"
+              @keydown.enter.exact.prevent="askAi"
             />
             <!-- 停止占的就是发送的位置：改稿期间这一个按钮既是状态也是出口 -->
             <n-button v-if="revising" size="small" @click="abortRevise">停止</n-button>
-            <n-button v-else size="small" type="primary" :disabled="!instruction.trim()" @click="revise">发送</n-button>
+            <n-button v-else size="small" type="primary" :disabled="!instruction.trim()" @click="askAi">发送</n-button>
           </div>
         </aside>
       </div>

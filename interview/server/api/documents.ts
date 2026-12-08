@@ -9,7 +9,7 @@ import { config } from "../infra/config/index.ts";
 import { decorateCommits } from "../infra/git/subject.ts";
 import { requireRepo } from "../infra/git/repo.ts";
 import { setDirectory } from "../infra/config/env-dir.ts";
-import { editorAgent } from "../context.ts";
+import { editorAgent, isAllowedJob, isAllowedResume, readResume } from "../context.ts";
 import {
   commitDocument, discardDocument, documentContentAt, documentHistory, documentWorkingDiff,
   listResumeGroups, listSelfIntros, readDocument, resolverOf, rollbackDocument, writeDocument,
@@ -105,6 +105,31 @@ async function commitMessageFor(kind: DocumentKind, current: { file: string }): 
 }
 
 /**
+ * 自我介绍可选的写作依据：参考简历与目标岗位 JD。
+ *
+ * 只认简历目录内真实存在的文件（与面试页选简历同一套校验），传了但不合法就直接报错 ——
+ * 静默忽略会让用户以为 AI 看了简历，实际没看。
+ */
+const BASIS_MAX_CHARS = 12_000;
+
+function readBasis(body: any) {
+  const pick = (raw: unknown, label: string, allowed: (file: unknown, root: string) => boolean) => {
+    const file = String(raw ?? "").trim();
+    if (!file) return null;
+    if (!allowed(file, config.resumeDir) || !fs.existsSync(file) || !fs.statSync(file).isFile()) {
+      throw new HttpError(400, `${label}必须是简历目录下的 Markdown / TXT / HTML 文件`);
+    }
+    return file;
+  };
+  const resume = pick(body.resumePath, "参考简历", isAllowedResume);
+  const job = pick(body.jobPath, "目标岗位", isAllowedJob);
+  return {
+    resume: resume ? { name: path.basename(resume, path.extname(resume)), text: readResume(resume).slice(0, BASIS_MAX_CHARS) } : null,
+    job: job ? { name: path.basename(job, path.extname(job)), text: readResume(job).slice(0, BASIS_MAX_CHARS) } : null,
+  };
+}
+
+/**
  * 让 agent 自己改文件。
  *
  * 模型用 pi 的 read/edit/write 直接改盘上那份稿子，服务端**不看它改了什么** ——
@@ -128,11 +153,14 @@ async function reviseFlow(
   if (!target) throw new HttpError(404, resolverOf(kind).missing(file));
 
   const before = fs.existsSync(target.path) ? fs.readFileSync(target.path, "utf8") : "";
+  // 只有自我介绍页会传写作依据；简历页不传，这里也不会去读
+  const basis = kind === "self-intro" ? readBasis(body) : undefined;
   const outcome = await editorAgent.revise({
     kind,
     file: path.basename(target.path),
     dir: path.dirname(target.path),
     instruction,
+    basis,
     onEvent,
     signal,
   });

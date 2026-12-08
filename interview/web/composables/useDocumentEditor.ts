@@ -22,6 +22,13 @@ export interface Commit {
   version: string; title: string; points: string[]; dateText: string; dateFull: string;
 }
 
+export interface ReviseScope {
+  /** 参考简历的绝对路径；空串等于不指定 */
+  resumePath?: string;
+  /** 目标岗位 JD 的绝对路径；空串等于不指定 */
+  jobPath?: string;
+}
+
 export interface ReviseContext {
   changed: boolean;
   /** 改之前的内容（自我介绍用它判断链路锚点有没有被弄丢） */
@@ -334,7 +341,7 @@ export function useDocumentEditor({ kind, afterRestore, afterRevise, previewComm
     }
   }
 
-  async function revise() {
+  async function revise(scope: ReviseScope = {}) {
     const ask = instruction.value.trim();
     if (!ask || revising.value) return;
     const controller = new AbortController();
@@ -358,7 +365,7 @@ export function useDocumentEditor({ kind, afterRestore, afterRevise, previewComm
       chatLog.value.push({ role: "user", text: ask });
       const data = await apiStream<{ action: "revise" | "answer"; reply: string; html?: string; markdown?: string; uncommitted?: boolean }>(
         API.documentRevise(kind),
-        { method: "POST", body: JSON.stringify({ file: file.value, instruction: ask, history, summary: chatSummary.value, stream: true }), signal: controller.signal },
+        { method: "POST", body: JSON.stringify({ file: file.value, instruction: ask, history, summary: chatSummary.value, stream: true, ...scope }), signal: controller.signal },
         (event) => {
           if (event.type === EVENT.tool) {
             reviseProgress.value = event.name === "read" || event.name === "bash" ? "正在读文档…" : "正在改文档…";
