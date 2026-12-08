@@ -399,10 +399,11 @@ export function useDocumentEditor({ kind, afterRestore, afterRevise, previewComm
       // 它可能在中断/报错之前已经改了一部分，而编辑器还停在旧文本上。
       const aborted = controller.signal.aborted;
       const reloaded = await reloadAfterRevise();
-      const tail = reloaded ? "模型已经改了一部分，编辑器里就是它停下时的样子；不满意可以「放弃改动」" : "";
+      // 失败提示只说两句：为什么失败、现在盘上是什么状态。不解释不道歉。
+      const tail = reloaded ? "已保留改到的部分，不满意可「放弃改动」" : "";
       chatLog.value.push(aborted
         ? { role: "assistant", text: reloaded ? `已停止。${tail}` : "已停止，文件没有改动。" }
-        : { role: "assistant", error: true, text: `这次没成功：${(error as Error).message}${tail ? `（${tail}）` : ""}` });
+        : { role: "assistant", error: true, text: `${(error as Error).message}${tail ? `。${tail}` : ""}` });
       return { changed: false, before };
     } finally {
       reviseAbort = null;

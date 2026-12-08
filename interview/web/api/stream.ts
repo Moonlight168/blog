@@ -1,7 +1,7 @@
 import { EVENT, type StreamEvent } from "../../shared/events.ts";
 
 /** fetch 在断网、连接被掐断时只抛 TypeError("Failed to fetch")，直接给用户看等于没说 */
-const NETWORK_HINT = "网络连接中断（可能是服务刚更新或信号不稳），请重试一次";
+const NETWORK_HINT = "网络中断，请重试";
 
 function withNetworkHint(error: unknown): Error {
   if (error instanceof TypeError && /fetch|network/i.test(error.message)) return new Error(NETWORK_HINT);
