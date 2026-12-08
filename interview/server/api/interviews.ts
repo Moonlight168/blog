@@ -323,6 +323,22 @@ export default [
       }
     },
   },
+  {
+    /**
+     * 删除单题记录：只删本场的作答历史。
+     * 已归档进知识库的题目与私有答题记录不动，和「删除本场记录」的口径一致。
+     */
+    method: "DELETE",
+    pattern: PATTERN.interviewAttemptDelete,
+    handler: ({ params }) => {
+      const session = requireSession(params.id);
+      // 进行中的场次删单题会让后续出题的上下文对不上，结束后再删
+      if (session.status === "active") throw new HttpError(409, "面试进行中，结束后才能删除单题记录");
+      const result = db.prepare("DELETE FROM attempts WHERE id=? AND session_id=?").run(Number(params.attemptId), session.id);
+      if (!result.changes) throw new HttpError(404, "作答记录不存在");
+      return { deleted: true };
+    },
+  },
 ] as Route[];
 
 function setPaused(id: string, resume: boolean) {

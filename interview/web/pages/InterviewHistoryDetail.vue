@@ -13,6 +13,23 @@ const router = useRouter();
 const message = useMessage();
 const refilingId = ref<number | null>(null);
 const deleting = ref(false);
+/** 正在删的那道题，用来禁用按钮防重复点击 */
+const deletingAttemptId = ref<number | null>(null);
+
+/** 删除单题：只删本场历史，已归档的题库与答题历史不受影响 */
+async function removeAttempt(attempt: Attempt) {
+  if (deletingAttemptId.value !== null) return;
+  const id = String(route.params.id);
+  deletingAttemptId.value = attempt.id;
+  try {
+    await api(API.interviewAttemptDelete(id, attempt.id), { method: "DELETE" });
+    // 重新拉一次报告，场均分、题数、已归档数都跟着服务端重算
+    detail.value = await api(API.interviewReport(id));
+    message.success("已删除这道题");
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : "删除失败");
+  } finally { deletingAttemptId.value = null; }
+}
 
 /** 删除本场历史记录：服务端只删这一场的 session/messages/attempts，已归档进知识库的题目不动 */
 async function removeSession() {
@@ -131,6 +148,16 @@ onMounted(async () => { try { detail.value = await api(API.interviewReport(Strin
                   <span class="attempt-unfiled">这题未进知识库</span>
                   <n-button size="tiny" :loading="refilingId === attempt.id" @click="refile(attempt)">再次归档</n-button>
                 </template>
+                <!-- 进行中的场次不给删：后续出题的上下文会对不上，结束后再删 -->
+                <n-popconfirm v-if="detail.session.status === 'completed'" @positive-click="removeAttempt(attempt)">
+                  <template #trigger>
+                    <n-button size="tiny" quaternary :disabled="deletingAttemptId === attempt.id" title="删除这道题的历史记录">删除</n-button>
+                  </template>
+                  <div class="confirm-body">
+                    <p>这道题的记录将从本场历史中删除，无法恢复。</p>
+                    <p>已归档的题库与答题历史不受影响。</p>
+                  </div>
+                </n-popconfirm>
               </div>
             </div>
             <h3>{{ attempt.questionTitle }}</h3>

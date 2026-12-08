@@ -38,6 +38,8 @@ export const API = {
   /** 逐题点评与归档链接。面试进行中的轮询用 interview(id)，不用这个。 */
   interviewReport: (id: string) => `/api/interviews/${id}/report`,
   interviewArchiveAnswer: (id: string, index: number) => `/api/interviews/${id}/answers/${index}/archive`,
+  /** 删除单题记录：只删本场历史，已归档的题库与答题历史不动 */
+  interviewAttemptDelete: (id: string, attemptId: number) => `/api/interviews/${id}/attempts/${attemptId}`,
   realInterview: (id: string) => `/api/interviews/real/${id}`,
 
   // 题库与索引
@@ -74,5 +76,6 @@ export const PATTERN = {
   interviewDiscard: "/api/interviews/:id/discard",
   interviewReport: "/api/interviews/:id/report",
   interviewArchiveAnswer: "/api/interviews/:id/answers/:index/archive",
+  interviewAttemptDelete: "/api/interviews/:id/attempts/:attemptId",
   realInterview: "/api/interviews/real/:id",
 } as const;
