@@ -61,6 +61,34 @@ test("未入库作答只保留目标章节，不生成虚假的知识库链接",
   assert.equal(report.archivedCount, 0);
 });
 
+test("直接查看答案的题不归档：不查题库、不计题数、不计入已归档", async (t) => {
+  DatabaseSync.statement = (sql) => {
+    if (sql.startsWith("SELECT * FROM sessions")) return { get: () => ({ id: "reveal-test", status: "completed" }) };
+    if (sql.includes("FROM attempts")) return { all: () => [{
+      id: 1, questionTitle: "什么是状态机？", questionId: "", sourcePath: "",
+      rawAnswer: "", evaluation: JSON.stringify({ score: null, comment: "直接查看答案，本题不计入评分", revealed: true }),
+      standardAnswer: "**锚点**：`状态定边界`", createdAt: "2026-01-01T00:00:03.000Z", revealed: 1,
+    }] };
+    // 查看答案的题不应再拿题库信息，走到这里说明还在按已归档处理
+    if (sql.includes("FROM questions")) throw new Error("查看答案的题不该查题库");
+    if (sql.includes("FROM messages")) return { all: () => [] };
+    throw new Error(`未预期的查询：${sql}`);
+  };
+  const base = await serveRoutes(t, routes);
+  const response = await fetch(base + API.interviewReport("reveal-test"));
+  assert.equal(response.status, 200);
+  const report = await response.json() as {
+    attempts: Array<{ knowledgeUrl: string | null; historyUrl: string | null; revealed: boolean }>;
+    questionCount: number; archivedCount: number; averageScore: number | null;
+  };
+  assert.equal(report.attempts[0].revealed, true);
+  assert.equal(report.attempts[0].knowledgeUrl, null);
+  assert.equal(report.attempts[0].historyUrl, null);
+  assert.equal(report.questionCount, 0);
+  assert.equal(report.archivedCount, 0);
+  assert.equal(report.averageScore, null);
+});
+
 test("追问挂在对应的题目下，但不计入评分与归档", async (t) => {
   DatabaseSync.statement = (sql) => {
     if (sql.startsWith("SELECT * FROM sessions")) return { get: () => ({ id: "followup-test", status: "completed" }) };

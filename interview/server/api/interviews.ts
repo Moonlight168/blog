@@ -178,13 +178,15 @@ export default [
         db.prepare("SELECT id,question_title AS questionTitle,question_id AS questionId,source_path AS sourcePath,raw_answer AS rawAnswer,evaluation,standard_answer AS standardAnswer,created_at AS createdAt,revealed FROM attempts WHERE session_id=? ORDER BY id").all(session.id),
       )
         .map((row) => {
-          const question = row.questionId
+          const revealed = Number(row.revealed) === 1;
+          // 直接查看答案的题没作答，不算归档：不查题库，也就拿不到知识库 / 答题历史链接
+          const question = revealed ? null : row.questionId
             ? db.prepare("SELECT source_path,history_url FROM questions WHERE id=?").get(row.questionId)
             : db.prepare("SELECT source_path,history_url FROM questions WHERE normalized_title=?").get(normalizeTitle(String(row.questionTitle)));
           const sourcePath = String(question?.source_path ?? row.sourcePath ?? "") || null;
           return {
             ...row,
-            revealed: Number(row.revealed) === 1,
+            revealed,
             evaluation: JSON.parse(String(row.evaluation)),
             historyUrl: question?.history_url ?? null,
             sourcePath,
@@ -198,8 +200,10 @@ export default [
       // 追问不评分、不归档，但属于本场记录；挂到它发生时的题目下，历史详情里按题折叠回看
       const followups = followupsByAttempt(messages, attemptRows.length);
       const attempts = attemptRows.map((attempt, index) => ({ ...attempt, followups: followups[index] }));
-      const titles = new Set(attempts.map((item) => item.questionTitle));
-      const archived = new Set(attempts.filter((item) => item.knowledgeUrl).map((item) => item.questionTitle));
+      // 查看答案的题没作答：不计题数、不算归档，与列表页 attemptStats 的口径保持一致
+      const answered = attempts.filter((item) => !item.revealed);
+      const titles = new Set(answered.map((item) => item.questionTitle));
+      const archived = new Set(answered.filter((item) => item.knowledgeUrl).map((item) => item.questionTitle));
       return {
         session,
         messages,

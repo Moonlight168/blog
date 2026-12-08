@@ -1,6 +1,5 @@
 import { focusPayload } from "./plan.ts";
 import { expired } from "./timer.ts";
-import { normalizeTitle } from "../question/text.ts";
 import { EVENT } from "../../../shared/events.ts";
 import type { Message, Session } from "../../../shared/types.ts";
 
@@ -124,7 +123,7 @@ export async function handleInterviewFollowup({ session, text, piAgent, agent, o
 }
 
 /**
- * 直接查看当前题的答案：只把标准答案展示出来，不评分、不写知识库。
+ * 直接查看当前题的答案：只把标准答案展示出来，不评分、不归档。
  * 历史里留一条 revealed 记录，列表和详情据此显示「不计分」。
  */
 export function revealAnswer({ session, db }: { session: Session; db: any }): TurnResult {
@@ -133,14 +132,12 @@ export function revealAnswer({ session, db }: { session: Session; db: any }): Tu
   const title = String(question.title ?? question.prompt ?? "").trim();
   const seen = db.prepare("SELECT id FROM attempts WHERE session_id=? AND question_title=? AND revealed=1").get(session.id, title);
   if (!seen) {
-    // 题目可能已经在题库索引里：挂上 id 与源文件，历史详情才能跳到知识库
-    const indexed = db.prepare("SELECT id, source_path FROM questions WHERE normalized_title=?").get(normalizeTitle(title));
+    // 没作答就没有可归档的内容：不挂题库 id 与源文件，历史里只当一条「未作答」记录
     db.prepare("INSERT INTO attempts(session_id,question_title,raw_answer,evaluation,created_at,attempt_key,standard_answer,question_id,source_path,revealed) VALUES(?,?,?,?,?,?,?,?,?,1)")
       .run(
         session.id, title, "",
         JSON.stringify({ score: null, comment: "直接查看答案，本题不计入评分", revealed: true }),
-        new Date().toISOString(), null, String(question.standardAnswer ?? ""),
-        String(indexed?.id ?? ""), String(indexed?.source_path ?? ""),
+        new Date().toISOString(), null, String(question.standardAnswer ?? ""), "", "",
       );
   }
   (question as any).revealed = true;
