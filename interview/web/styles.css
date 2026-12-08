@@ -175,7 +175,7 @@ main { height: calc(100vh - 72px); }
 .re-tools { display: flex; align-items: center; gap: 8px; }
 .re-person { width: 110px; }.re-file { width: 220px; }
 .resume-editor > .n-spin-container, .resume-editor > .n-spin-container > .n-spin-content { height: 100%; min-height: 0; }
-.re-body { height: 100%; min-height: 0; }
+.re-body { height: 100%; min-height: 0; position: relative; }
 /* 分栏交给 NSplit：两栏各占满高度，内部再各自滚 */
 .re-body .n-split { height: 100%; }
 /* 拖动条：hover 时加一圈极淡的光晕，让"可以拖"这件事更好被发现 */
@@ -207,6 +207,14 @@ main { height: calc(100vh - 72px); }
 .intro-switch { width: 180px; margin-bottom: 12px; }
 .selfintro > .n-spin-container, .selfintro > .n-spin-container > .n-spin-content { height: 100%; min-height: 0; }
 .si-body { height: 100%; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 14px; }
+/* 上下分栏时中间多一条 14px 的分隔条，栏间距收窄一点免得空太多 */
+.si-body.stacked { gap: 8px; }
+/* 上下分栏的分隔条：自己实现而不是靠 NSplit，因为后者只监听鼠标事件，手机上拖不动 */
+.split-bar { position: relative; height: 14px; cursor: row-resize; touch-action: none; }
+.split-bar::before { content: ""; position: absolute; left: 50%; top: 50%; width: 46px; height: 4px; border-radius: 999px; background: #d9d5c9; transform: translate(-50%, -50%); transition: background-color .15s ease; }
+.split-bar.active::before { background: #b9c9c0; }
+/* 浮在分栏边界上的那条：预览页的两栏是绝对定位铺满的，拖不到格子里的条 */
+.split-bar-floating { position: absolute; left: 0; right: 0; height: 20px; margin-top: -10px; z-index: 6; }
 .si-pane { min-height: 0; display: grid; grid-template-rows: auto minmax(0, 1fr); border: 1px solid #dedbd1; border-radius: 14px; background: #fffefa; overflow: hidden; }
 .si-pane-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 10px 8px 16px; border-bottom: 1px solid #f0ede4; color: #79827f; font-size: 11px; font-weight: 800; letter-spacing: .12em; }
 /* 预览/编辑是同一个栏位的两种态，所以切换键就放在栏头右端，而不是另开一栏 */

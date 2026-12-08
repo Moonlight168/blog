@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from "vue";
+import { onBeforeUnmount, onMounted, ref } from "vue";
 import { NButton, NInput, NModal, NSelect, NSpin, NTag, NTooltip, useMessage } from "naive-ui";
 import { api } from "../api";
 import { renderMarkdown } from "../lib/markdown";
@@ -55,6 +55,71 @@ async function toggleEditing() {
 
 /** 历史某一版的正文（自我介绍直接渲染 markdown，不像简历要走 PDF） */
 const previewText = ref("");
+
+// ---- 窄屏上下分栏：拖动分隔条调整对话栏高度 ----
+
+/** 断点与 styles.css 里 si-body 变上下分栏的 1100px 保持一致 */
+const STACK_QUERY = "(max-width: 1100px)";
+const MIN_CHAT_HEIGHT = 180;
+const MIN_EDITOR_HEIGHT = 200;
+/** 分隔条自身占的高度，写进 grid-template-rows */
+const SPLIT_BAR_HEIGHT = 14;
+
+const bodyEl = ref<HTMLElement>();
+const stackQuery = typeof window !== "undefined" ? window.matchMedia(STACK_QUERY) : undefined;
+const stacked = ref(stackQuery?.matches ?? false);
+/** 拖动后的对话栏高度；0 表示没拖过，按默认比例算 */
+const chatHeight = ref(0);
+const resizing = ref(false);
+let dragOrigin = { y: 0, height: 0 };
+
+function clampChatHeight(px: number) {
+  const body = bodyEl.value?.clientHeight ?? 0;
+  const max = Math.max(MIN_CHAT_HEIGHT, body - MIN_EDITOR_HEIGHT);
+  return Math.min(Math.max(Math.round(px), MIN_CHAT_HEIGHT), max);
+}
+
+function chatPaneHeight() {
+  if (chatHeight.value) return chatHeight.value;
+  const body = bodyEl.value?.clientHeight ?? 0;
+  // 默认留出比三分之一略多的高度：手机上主要靠这一栏对话
+  return clampChatHeight(body ? body * 0.36 : window.innerHeight * 0.36);
+}
+
+const splitStyle = () => ({
+  gridTemplateRows: `minmax(0, 1fr) ${SPLIT_BAR_HEIGHT}px ${chatPaneHeight()}px`,
+});
+
+function startChatResize(event: PointerEvent) {
+  if (!stacked.value) return;
+  resizing.value = true;
+  dragOrigin = { y: event.clientY, height: chatPaneHeight() };
+  (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+  event.preventDefault();
+}
+
+function moveChatResize(event: PointerEvent) {
+  if (!resizing.value) return;
+  // 手指往上拉 = 对话栏变高，所以用起点高度减去位移
+  chatHeight.value = clampChatHeight(dragOrigin.height - (event.clientY - dragOrigin.y));
+}
+
+function endChatResize(event: PointerEvent) {
+  if (!resizing.value) return;
+  resizing.value = false;
+  (event.currentTarget as HTMLElement).releasePointerCapture?.(event.pointerId);
+}
+
+function syncStacked() {
+  stacked.value = stackQuery?.matches ?? false;
+  if (stacked.value && !chatHeight.value) chatHeight.value = chatPaneHeight();
+}
+
+onMounted(() => {
+  syncStacked();
+  stackQuery?.addEventListener("change", syncStacked);
+});
+onBeforeUnmount(() => stackQuery?.removeEventListener("change", syncStacked));
 
 async function load(file = "") {
   // 换文件之前先把还在防抖里的输入落盘：不写就随 content 一起被新文件顶掉
@@ -138,7 +203,7 @@ onMounted(async () => {
     </div>
 
     <n-spin :show="loading">
-      <div class="si-body">
+      <div ref="bodyEl" class="si-body" :class="{ stacked }" :style="stacked ? splitStyle() : undefined">
         <section class="si-pane">
           <div class="si-pane-head">
             <span>{{ editing ? "编辑" : "预览" }}</span>
@@ -156,6 +221,11 @@ onMounted(async () => {
           <!-- eslint-disable-next-line vue/no-v-html -- markdown-it 以 html:false 渲染，已转义原始 HTML -->
           <div v-else class="si-preview preview-body" v-html="renderMarkdown(text)" />
         </section>
+
+        <!-- 窄屏上下分栏时，两栏之间给一条可拖动的分隔条 -->
+        <div v-if="stacked" class="split-bar" :class="{ active: resizing }"
+          @pointerdown="startChatResize" @pointermove="moveChatResize"
+          @pointerup="endChatResize" @pointercancel="endChatResize" />
 
         <aside class="si-pane si-chat-pane">
           <div class="si-pane-head">

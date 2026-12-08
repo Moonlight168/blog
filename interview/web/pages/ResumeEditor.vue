@@ -308,21 +308,64 @@ const SPLIT_TRIGGER = 6;
 /** 拖动条配色：平时一条浅线，hover 时柔和的青绿（0.3s 过渡是组件自带的） */
 const SPLIT_THEME = { resizableTriggerColor: "#eae7de", resizableTriggerColorHover: "#c8dcd4" };
 const PREVIEW_WIDTH_KEY = "resume-preview-width";
+/** 手机上下分栏时第一栏（预览）的高度，拖动分隔条后记住 */
+const NARROW_SIZE_KEY = "resume-narrow-size";
+const MIN_NARROW = 160;
 const bodyEl = ref<HTMLElement>();
 const containerWidth = ref(0);
 /** 编辑器主体的实际高度：手机上按它的一半分上下栏，不能拿窗口高度算 */
 const bodyHeight = ref(0);
 /** 第一栏（预览）的宽度，px 字符串 */
 const previewSize = ref(`${MIN_PREVIEW}px`);
+/** 手机上下分栏时第一栏的高度；0 表示没拖过，按默认比例算 */
+const narrowSize = ref(0);
 const dragging = ref(false);
+/** 自绘分隔条的拖动状态（NSplit 只监听鼠标，手机上拖不动） */
+const draggingBar = ref(false);
+let barOrigin = { y: 0, height: 0 };
 /** 手机上左右分栏放不下，改成上下分栏（预览在上、对话在下） */
 const narrowQuery = typeof window !== "undefined" ? window.matchMedia("(max-width: 850px)") : undefined;
 const narrow = ref(narrowQuery?.matches ?? false);
 const syncNarrow = () => { narrow.value = narrowQuery?.matches ?? false; };
+
+function clampNarrowSize(px: number) {
+  const body = bodyHeight.value || window.innerHeight;
+  return Math.min(Math.max(Math.round(px), MIN_NARROW), Math.max(200, body - 160));
+}
+
+/** 上下分栏时第一栏的高度：拖过就用记下的值，否则按 2/3 分配 */
+function narrowPaneHeight() {
+  if (narrowSize.value) return clampNarrowSize(narrowSize.value);
+  return clampNarrowSize((bodyHeight.value || window.innerHeight) * 0.66);
+}
+
 const splitDirection = computed(() => (narrow.value ? "vertical" : "horizontal"));
-const splitSize = computed(() => (narrow.value ? `${Math.round((bodyHeight.value || window.innerHeight) * 0.66)}px` : previewSize.value));
-const splitMin = computed(() => (narrow.value ? "160px" : `${MIN_PREVIEW}px`));
+const splitSize = computed(() => (narrow.value ? `${narrowPaneHeight()}px` : previewSize.value));
+const splitMin = computed(() => (narrow.value ? `${MIN_NARROW}px` : `${MIN_PREVIEW}px`));
 const splitMax = computed(() => (narrow.value ? `${Math.max(200, bodyHeight.value - 160)}px` : `${maxPreview.value}px`));
+
+function startBarResize(event: PointerEvent) {
+  if (!narrow.value) return;
+  draggingBar.value = true;
+  // 拖分隔条时 iframe 会吞掉指针事件，复用拖动中的遮罩盖住它
+  dragging.value = true;
+  barOrigin = { y: event.clientY, height: narrowPaneHeight() };
+  (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+  event.preventDefault();
+}
+
+function moveBarResize(event: PointerEvent) {
+  if (!draggingBar.value) return;
+  narrowSize.value = clampNarrowSize(barOrigin.height + (event.clientY - barOrigin.y));
+}
+
+function endBarResize(event: PointerEvent) {
+  if (!draggingBar.value) return;
+  draggingBar.value = false;
+  dragging.value = false;
+  (event.currentTarget as HTMLElement).releasePointerCapture?.(event.pointerId);
+  localStorage.setItem(NARROW_SIZE_KEY, String(narrowPaneHeight()));
+}
 
 const maxPreview = computed(() => Math.max(MIN_PREVIEW, containerWidth.value - SPLIT_TRIGGER - MIN_CHAT));
 function clampPreview(px: number) {
@@ -342,7 +385,11 @@ function syncContainer() {
   setPreviewWidth(stored || width - SPLIT_TRIGGER - Math.max(MIN_CHAT, 380));
 }
 function onSizeChange(size: string | number) {
-  if (narrow.value) return;
+  if (narrow.value) {
+    const px = typeof size === "number" ? size * bodyHeight.value : parseFloat(String(size));
+    if (Number.isFinite(px)) narrowSize.value = clampNarrowSize(px);
+    return;
+  }
   previewSize.value = typeof size === "number" ? `${clampPreview(size * containerWidth.value)}px` : size;
 }
 function onDragEnd() {
@@ -354,6 +401,8 @@ let observer: ResizeObserver | undefined;
 onMounted(() => {
   syncNarrow();
   narrowQuery?.addEventListener("change", syncNarrow);
+  const storedNarrow = Number(localStorage.getItem(NARROW_SIZE_KEY));
+  if (storedNarrow > 0) narrowSize.value = clampNarrowSize(storedNarrow);
   syncContainer();
   observer = new ResizeObserver(syncContainer);
   if (bodyEl.value) observer.observe(bodyEl.value);
@@ -497,6 +546,12 @@ onMounted(async () => {
         </aside>
         </template>
       </n-split>
+
+      <!-- 窄屏上下分栏时，两栏之间给一条可拖动的分隔条 -->
+      <div v-if="narrow" class="split-bar split-bar-floating" :class="{ active: draggingBar }"
+        :style="{ top: `${narrowPaneHeight()}px` }"
+        @pointerdown="startBarResize" @pointermove="moveBarResize"
+        @pointerup="endBarResize" @pointercancel="endBarResize" />
     </div>
 
     <p class="si-path muted">
