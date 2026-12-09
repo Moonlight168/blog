@@ -947,25 +947,10 @@ async function endAndDiscard() {
 }
 
 async function scrollBottom(behavior: ScrollBehavior = "smooth") { await nextTick(); chat.value?.scrollTo({ top: chat.value.scrollHeight, behavior }); }
-/** 正在二次优化的消息 id：同一时间只允许改一条 */
-const optimizingMessageId = ref<number | null>(null);
-/** 按用户要求重写标准答案 / 追问回应；服务端改完后再替换到当前气泡 */
-async function optimizeMessage(target: Message, instruction: string) {
-  const id = target.id;
-  if (!id || !session.value || optimizingMessageId.value !== null) return;
-  optimizingMessageId.value = id;
-  try {
-    const data = await api<{ content: string }>(API.interviewOptimize(session.value.id), {
-      method: "POST",
-      body: JSON.stringify({ messageId: id, instruction }),
-    });
-    messages.value = messages.value.map((item) => (item.id === id ? { ...item, content: data.content } : item));
-    toast.success("已按你的要求优化");
-  } catch (error) {
-    toast.error(error instanceof Error ? error.message : "优化失败");
-  } finally {
-    optimizingMessageId.value = null;
-  }
+/** 优化成功后只替换这一条气泡的内容，不整页刷新 */
+function replaceMessageContent(messageId: number | undefined, content: string) {
+  if (!messageId) return;
+  messages.value = messages.value.map((item) => (item.id === messageId ? { ...item, content } : item));
 }
 function newInterview() { session.value = null; messages.value = []; localStorage.removeItem("interview-session"); }
 
@@ -1095,8 +1080,9 @@ onBeforeUnmount(() => { window.clearInterval(timer); activeRequest.value?.abort(
             <!-- 标准答案与追问回应可以按自己的要求二次优化 -->
             <OptimizeText
               v-if="message.id && !message.pending && (message.kind === 'answer' || (message.role === 'assistant' && message.kind === 'followup'))"
-              :busy="optimizingMessageId === message.id"
-              @submit="optimizeMessage(message, $event)"
+              :session-id="session?.id ?? ''"
+              :message-id="message.id"
+              @optimized="(content) => replaceMessageContent(message.id, content)"
             />
           </div>
         </article>

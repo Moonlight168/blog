@@ -16,27 +16,9 @@ const refilingId = ref<number | null>(null);
 const deleting = ref(false);
 /** 正在删的那道题，用来禁用按钮防重复点击 */
 const deletingAttemptId = ref<number | null>(null);
-/** 正在优化的那一块：attempt 记成 a<id>，追问消息记成 m<id> */
-const optimizingKey = ref<string | null>(null);
-
-/** 二次优化标准答案或追问回应：只改本场记录，已归档题库不动 */
-async function optimize(target: { attemptId?: number; messageId?: number }, instruction: string) {
-  const key = target.attemptId ? `a${target.attemptId}` : `m${target.messageId}`;
-  if (optimizingKey.value) return;
-  optimizingKey.value = key;
-  try {
-    await api(API.interviewOptimize(String(route.params.id)), {
-      method: "POST",
-      body: JSON.stringify({ ...target, instruction }),
-    });
-    // 重新拉一次，标准答案与追问都以服务端为准
-    detail.value = await api(API.interviewReport(String(route.params.id)));
-    message.success("已按你的要求优化");
-  } catch (error) {
-    message.error(error instanceof Error ? error.message : "优化失败");
-  } finally {
-    optimizingKey.value = null;
-  }
+/** 优化成功后重新拉一次报告，标准答案与追问都以服务端为准 */
+async function reloadReport() {
+  detail.value = await api(API.interviewReport(String(route.params.id)));
 }
 
 /** 删除单题：只删本场历史，已归档的题库与答题历史不受影响 */
@@ -190,9 +172,10 @@ onMounted(async () => { try { detail.value = await api(API.interviewReport(Strin
                 <!-- eslint-disable-next-line vue/no-v-html -- markdown-it 以 html:false 渲染，已转义原始 HTML -->
                 <div class="attempt-comment" v-html="renderMarkdown(attempt.standardAnswer)" />
                 <OptimizeText
-                  :busy="optimizingKey === 'a' + attempt.id"
+                  :session-id="String(route.params.id)"
+                  :attempt-id="attempt.id"
                   placeholder="想怎么改？比如：再简洁一点、补一个例子、这句话不准确"
-                  @submit="optimize({ attemptId: attempt.id }, $event)"
+                  @optimized="reloadReport"
                 />
               </div>
             </template>
@@ -221,9 +204,10 @@ onMounted(async () => { try { detail.value = await api(API.interviewReport(Strin
                     <div class="attempt-comment" v-html="renderMarkdown(item.answer)" />
                     <OptimizeText
                       v-if="item.id"
-                      :busy="optimizingKey === 'm' + item.id"
+                      :session-id="String(route.params.id)"
+                      :message-id="item.id"
                       placeholder="想怎么改？比如：再简洁一点、换个说法"
-                      @submit="optimize({ messageId: item.id }, $event)"
+                      @optimized="reloadReport"
                     />
                   </div>
                 </details>
