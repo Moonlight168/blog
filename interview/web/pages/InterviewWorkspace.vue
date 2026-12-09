@@ -8,6 +8,7 @@ import type { Chapter, Message, ResumeFocus, Session, TopicSeries } from "../../
 import { API } from "../../shared/routes.ts";
 import { useSpeechSynthesis } from "../composables/useSpeechSynthesis";
 import { EVENT } from "../../shared/events.ts";
+import ChatJumps from "../components/ChatJumps.vue";
 
 const toast = useMessage();
 // 模型输出一律按 markdown 渲染（含中文紧贴加粗的处理，见 web/markdown.ts）
@@ -57,9 +58,6 @@ const chat = ref<HTMLElement>();
 const now = ref(Date.now());
 let timer: number | undefined;
 let lastExpirySync = 0;
-/** 距顶部超过这个距离才显示「回到开头」，避免刚进入就出现 */
-const BACK_TO_TOP_OFFSET = 240;
-const showBackToTop = ref(false);
 
 const chapters = computed<Chapter[]>(() => topics.value.find((item) => item.name === series.value)?.chapters ?? []);
 /** 岗位定制模式：按目标岗位 + 简历出题，不需要（也不校验）知识分类与章节 */
@@ -948,8 +946,6 @@ async function endAndDiscard() {
 }
 
 async function scrollBottom(behavior: ScrollBehavior = "smooth") { await nextTick(); chat.value?.scrollTo({ top: chat.value.scrollHeight, behavior }); }
-function onChatScroll() { showBackToTop.value = (chat.value?.scrollTop ?? 0) > BACK_TO_TOP_OFFSET; }
-async function scrollToTop() { await nextTick(); chat.value?.scrollTo({ top: 0, behavior: "smooth" }); }
 function newInterview() { session.value = null; messages.value = []; localStorage.removeItem("interview-session"); }
 
 // 切换模式时**不动** series/chapterPath/jdPath 的真实值，只让选择框显示成空
@@ -1046,7 +1042,7 @@ onBeforeUnmount(() => { window.clearInterval(timer); activeRequest.value?.abort(
         </div>
       </div>
       <div class="messages-shell">
-        <div ref="chat" class="messages" @scroll="onChatScroll">
+        <div ref="chat" class="messages">
         <div v-if="!messages.length" class="welcome">
           <div class="welcome-orb">问</div><h2>准备好，把理解说出来</h2>
           <p>每条回答都会立刻得到点评和标准答案。有疑问可以直接追问，答完点「下一题」。</p>
@@ -1078,9 +1074,7 @@ onBeforeUnmount(() => { window.clearInterval(timer); activeRequest.value?.abort(
           </div>
         </article>
         </div>
-        <button v-if="showBackToTop" class="back-to-top" type="button" title="回到开头" aria-label="回到开头" @click="scrollToTop">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5l-7 7 1.4 1.4L11 8.8V19h2V8.8l4.6 4.6L19 12z" /></svg>
-        </button>
+        <ChatJumps :target="chat" />
       </div>
       <div class="composer" :class="{ disabled: !session || paused }">
         <div class="composer-input">
