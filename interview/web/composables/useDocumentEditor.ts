@@ -100,6 +100,14 @@ export function useDocumentEditor({ kind, afterRestore, afterRevise, previewComm
     loadChat();
     followBackgroundRevise();
     void followServerRevise(next.file);
+    // 载入历史对话默认停在最新一条，和面试对话保持一致
+    void nextTick(() => {
+      const box = chatBox.value;
+      if (!box) return;
+      box.scrollTo({ top: box.scrollHeight });
+      // 首屏字体/布局算完后高度还会变，再对一次，别停在半中间
+      window.setTimeout(() => box.scrollTo({ top: box.scrollHeight }), 60);
+    });
   }
 
   // ---- 边改边落盘 ----

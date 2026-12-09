@@ -10,19 +10,26 @@ import { onBeforeUnmount, onMounted, ref, watch } from "vue";
  */
 const props = defineProps<{ target?: HTMLElement | null }>();
 
-/** 离两端多近算「已经在那一端」 */
+/** 离底部多近算「已经在最新一条」 */
 const NEAR_EDGE_PX = 24;
+/**
+ * 从底部往上滑出这么远才显示「回到开头」。
+ * 在最底部时它没有意义，还会挡住最新一条；滑一小段只给「回到结尾」。
+ */
+const SHOW_TOP_AFTER_PX = 240;
 
-const atTop = ref(true);
-const atBottom = ref(true);
+const showTop = ref(false);
+const showBottom = ref(false);
 let observer: MutationObserver | null = null;
 let resizeObserver: ResizeObserver | null = null;
 
 function measure() {
   const el = props.target;
   if (!el) return;
-  atTop.value = el.scrollTop <= NEAR_EDGE_PX;
-  atBottom.value = el.scrollTop + el.clientHeight >= el.scrollHeight - NEAR_EDGE_PX;
+  const distanceToBottom = el.scrollHeight - el.clientHeight - el.scrollTop;
+  // 已经在顶部就不给「回到开头」，往上滑出一段才出现
+  showTop.value = el.scrollTop > NEAR_EDGE_PX && distanceToBottom > SHOW_TOP_AFTER_PX;
+  showBottom.value = distanceToBottom > NEAR_EDGE_PX;
 }
 
 function bind(el: HTMLElement | null | undefined, on: boolean) {
@@ -68,10 +75,10 @@ watch(() => props.target, (next, prev) => {
 
 <template>
   <div class="chat-jumps">
-    <button v-if="!atTop" class="chat-jump" type="button" title="回到开头" aria-label="回到开头" @click="jump('top')">
+    <button v-if="showTop" class="chat-jump" type="button" title="回到开头" aria-label="回到开头" @click="jump('top')">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5l-7 7 1.4 1.4L11 8.8V19h2V8.8l4.6 4.6L19 12z" /></svg>
     </button>
-    <button v-if="!atBottom" class="chat-jump" type="button" title="回到结尾" aria-label="回到结尾" @click="jump('bottom')">
+    <button v-if="showBottom" class="chat-jump" type="button" title="回到结尾" aria-label="回到结尾" @click="jump('bottom')">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19l7-7-1.4-1.4L13 15.2V5h-2v10.2L6.4 10.6 5 12z" /></svg>
     </button>
   </div>
