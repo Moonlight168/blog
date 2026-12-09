@@ -16,6 +16,7 @@ const NEAR_EDGE_PX = 24;
 const atTop = ref(true);
 const atBottom = ref(true);
 let observer: MutationObserver | null = null;
+let resizeObserver: ResizeObserver | null = null;
 
 function measure() {
   const el = props.target;
@@ -39,11 +40,15 @@ function jump(where: "top" | "bottom") {
 function watchTarget(el: HTMLElement | null | undefined) {
   observer?.disconnect();
   observer = null;
+  resizeObserver?.disconnect();
+  resizeObserver = null;
   if (!el) return;
   bind(el, true);
-  // 新消息插进来不会触发 scroll，得自己盯着 DOM
+  // 新消息插进来不会触发 scroll，得自己盯着 DOM；拖动分栏改变高度时也一样
   observer = new MutationObserver(measure);
   observer.observe(el, { childList: true, subtree: true, characterData: true });
+  resizeObserver = new ResizeObserver(measure);
+  resizeObserver.observe(el);
   measure();
 }
 
@@ -52,6 +57,8 @@ onBeforeUnmount(() => {
   bind(props.target, false);
   observer?.disconnect();
   observer = null;
+  resizeObserver?.disconnect();
+  resizeObserver = null;
 });
 watch(() => props.target, (next, prev) => {
   bind(prev, false);
