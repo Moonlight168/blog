@@ -116,6 +116,7 @@ test("追问挂在对应的题目下，但不计入评分与归档", async (t) =
     averageScore: number | null; questionCount: number;
   };
   assert.deepEqual(report.attempts[0].followups, [{
+    id: 6,
     question: "幂等和可重复执行是一回事吗？",
     answer: "两者是包含关系。",
     createdAt: "2026-01-01T00:00:05.000Z",

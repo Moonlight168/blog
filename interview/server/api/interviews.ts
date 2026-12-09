@@ -379,7 +379,70 @@ export default [
       return { deleted: true };
     },
   },
+  {
+    /**
+     * 二次优化：按用户输入的提示词重写某条标准答案或追问回应。
+     * 历史详情按 attemptId 定位；聊天里按 messageId 定位。只改本场记录，不动已归档题库。
+     */
+    method: "POST",
+    pattern: PATTERN.interviewOptimize,
+    handler: async ({ params, body }) => {
+      const session = requireSession(params.id);
+      const instruction = String(body.instruction ?? "").trim();
+      if (!instruction) throw new HttpError(400, "请先写清楚想怎么优化");
+      if (instruction.length > 500) throw new HttpError(400, "优化要求请控制在 500 字以内");
+
+      const attemptId = Number(body.attemptId ?? 0);
+      if (attemptId) {
+        const row = db.prepare("SELECT id,question_title AS title,raw_answer AS rawAnswer,standard_answer AS standardAnswer FROM attempts WHERE id=? AND session_id=?")
+          .get(attemptId, session.id) as any;
+        if (!row) throw new HttpError(404, "作答记录不存在");
+        const before = String(row.standardAnswer ?? "");
+        const content = await agent.optimizeAnswer({
+          title: String(row.title ?? ""), answer: before, rawAnswer: String(row.rawAnswer ?? ""), instruction,
+        });
+        db.prepare("UPDATE attempts SET standard_answer=? WHERE id=?").run(content, row.id);
+        // 聊天里当时看到的那条答案跟着改，避免同一场前后两个版本
+        const message = db.prepare("SELECT id FROM messages WHERE session_id=? AND kind='answer' AND content=? ORDER BY id DESC LIMIT 1")
+          .get(session.id, before) as any;
+        if (message) db.prepare("UPDATE messages SET content=? WHERE id=?").run(content, message.id);
+        return { content };
+      }
+
+      const messageId = Number(body.messageId ?? 0);
+      const message = messageId
+        ? db.prepare("SELECT id,kind,content FROM messages WHERE id=? AND session_id=?").get(messageId, session.id) as any
+        : null;
+      if (!message) throw new HttpError(404, "要优化的内容不存在");
+      if (message.kind === "followup") {
+        const question = db.prepare("SELECT content FROM messages WHERE session_id=? AND id<? AND role='user' ORDER BY id DESC LIMIT 1")
+          .get(session.id, message.id) as any;
+        const content = await agent.optimizeFollowup({
+          question: String(question?.content ?? ""), answer: String(message.content), instruction,
+        });
+        db.prepare("UPDATE messages SET content=? WHERE id=?").run(content, message.id);
+        return { content };
+      }
+      if (message.kind === "answer") {
+        const before = String(message.content);
+        const content = await agent.optimizeAnswer({
+          title: questionBeforeMessage(message.id, session.id), answer: before, instruction,
+        });
+        db.prepare("UPDATE messages SET content=? WHERE id=?").run(content, message.id);
+        db.prepare("UPDATE attempts SET standard_answer=? WHERE session_id=? AND standard_answer=?").run(content, session.id, before);
+        return { content };
+      }
+      throw new HttpError(400, "这条消息不支持二次优化");
+    },
+  },
 ] as Route[];
+
+/** 这条回答消息对应哪道题：往上找最近的一条 question 消息 */
+function questionBeforeMessage(messageId: number, sessionId: string): string {
+  const row = db.prepare("SELECT content FROM messages WHERE session_id=? AND id<? AND kind='question' ORDER BY id DESC LIMIT 1")
+    .get(sessionId, messageId) as any;
+  return String(row?.content ?? "");
+}
 
 function setPaused(id: string, resume: boolean) {
   // 有消息正在处理时不能改状态：那条消息结束时会把旧快照写回，暂停会被覆盖掉

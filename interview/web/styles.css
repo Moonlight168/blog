@@ -35,6 +35,20 @@ main { height: calc(100vh - 72px); }
 /* 对话区的滚动容器外面再包一层：按钮叠在容器右下角，滚动条不占它的位置 */
 .chat-jumps-shell { position: relative; min-height: 0; display: flex; }
 .chat-jumps-shell > .si-chat, .chat-jumps-shell > .re-chat { flex: 1; min-width: 0; }
+/* 二次优化：一个文字入口，展开后是「要求输入 + 常用要求 + 提交」 */
+.optimize { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin-top: 10px; }
+.optimize-trigger { padding: 0; border: 0; background: none; color: #5d6d66; font-size: 12px; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+.optimize-trigger:hover { color: #173f36; }
+.optimize-panel { width: 100%; max-width: 560px; border: 1px solid #dfddd5; border-radius: 10px; padding: 10px; background: #fbfaf7; }
+.optimize-input { width: 100%; box-sizing: border-box; padding: 8px 10px; border: 1px solid #dfddd5; border-radius: 8px; background: #fff; color: #24332b; font-size: 13px; line-height: 1.6; resize: vertical; }
+.optimize-input:focus { outline: none; border-color: #9fc0b4; }
+.optimize-presets { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.optimize-presets button { padding: 4px 10px; border: 1px solid #e4e1d8; border-radius: 999px; background: #fff; color: #6b7671; font-size: 12px; cursor: pointer; }
+.optimize-presets button:hover { border-color: #c8dcd4; color: #173f36; }
+.optimize-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
+.optimize-submit { padding: 5px 14px; border: 1px solid #173f36; border-radius: 8px; background: #173f36; color: #fff; font-size: 12px; cursor: pointer; }
+.optimize-submit:disabled { opacity: .45; cursor: not-allowed; }
+.optimize-cancel { padding: 5px 12px; border: 1px solid #dfddd5; border-radius: 8px; background: #fff; color: #6b7671; font-size: 12px; cursor: pointer; }
 .welcome { max-width: 550px; margin: 10vh auto 0; text-align: center; }.welcome-orb { width: 76px; height: 76px; margin: auto; display: grid; place-items: center; border-radius: 50%; background: #173f36; color: #f7d77e; font: 32px Georgia, serif; box-shadow: 0 18px 45px #173f3630; }.welcome h2 { margin: 24px 0 10px; font-family: Georgia, "STSong", serif; font-size: 27px; }.welcome p { color: #7b8581; line-height: 1.8; }
 .message { max-width: 800px; margin: 0 auto 24px; display: flex; gap: 12px; }.message.user { flex-direction: row-reverse; }.avatar { flex: 0 0 34px; height: 34px; display: grid; place-items: center; border-radius: 10px; background: #e5e8df; color: #53605b; font-size: 11px; font-weight: 800; }.assistant .avatar { background: #173f36; color: #f6d679; }.bubble { max-width: 78%; padding: 15px 18px; border: 1px solid #dfddd5; border-radius: 4px 16px 16px; background: #fff; box-shadow: 0 7px 24px #24332b0b; }.user .bubble { border: none; border-radius: 16px 4px 16px 16px; background: #173f36; color: white; }.evaluation .bubble { border-color: #e4c276; background: #fffaf0; }
 .notice .bubble { border-color: #e3cfa4; background: #fdf7ea; }.notice .message-label { color: #9a7326; }

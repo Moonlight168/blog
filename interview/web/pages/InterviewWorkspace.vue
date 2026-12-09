@@ -9,6 +9,7 @@ import { API } from "../../shared/routes.ts";
 import { useSpeechSynthesis } from "../composables/useSpeechSynthesis";
 import { EVENT } from "../../shared/events.ts";
 import ChatJumps from "../components/ChatJumps.vue";
+import OptimizeText from "../components/OptimizeText.vue";
 
 const toast = useMessage();
 // 模型输出一律按 markdown 渲染（含中文紧贴加粗的处理，见 web/markdown.ts）
@@ -946,6 +947,26 @@ async function endAndDiscard() {
 }
 
 async function scrollBottom(behavior: ScrollBehavior = "smooth") { await nextTick(); chat.value?.scrollTo({ top: chat.value.scrollHeight, behavior }); }
+/** 正在二次优化的消息 id：同一时间只允许改一条 */
+const optimizingMessageId = ref<number | null>(null);
+/** 按用户要求重写标准答案 / 追问回应；服务端改完后再替换到当前气泡 */
+async function optimizeMessage(target: Message, instruction: string) {
+  const id = target.id;
+  if (!id || !session.value || optimizingMessageId.value !== null) return;
+  optimizingMessageId.value = id;
+  try {
+    const data = await api<{ content: string }>(API.interviewOptimize(session.value.id), {
+      method: "POST",
+      body: JSON.stringify({ messageId: id, instruction }),
+    });
+    messages.value = messages.value.map((item) => (item.id === id ? { ...item, content: data.content } : item));
+    toast.success("已按你的要求优化");
+  } catch (error) {
+    toast.error(error instanceof Error ? error.message : "优化失败");
+  } finally {
+    optimizingMessageId.value = null;
+  }
+}
 function newInterview() { session.value = null; messages.value = []; localStorage.removeItem("interview-session"); }
 
 // 切换模式时**不动** series/chapterPath/jdPath 的真实值，只让选择框显示成空
@@ -1071,6 +1092,12 @@ onBeforeUnmount(() => { window.clearInterval(timer); activeRequest.value?.abort(
               <svg v-else-if="!speakingPaused" class="speak-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>
               <svg v-else class="speak-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
             </button>
+            <!-- 标准答案与追问回应可以按自己的要求二次优化 -->
+            <OptimizeText
+              v-if="message.id && !message.pending && (message.kind === 'answer' || (message.role === 'assistant' && message.kind === 'followup'))"
+              :busy="optimizingMessageId === message.id"
+              @submit="optimizeMessage(message, $event)"
+            />
           </div>
         </article>
         </div>

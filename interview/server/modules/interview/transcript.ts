@@ -2,6 +2,8 @@ import type { Message } from "../../../shared/types.ts";
 
 /** 一轮追问：候选人的问题 + 面试官的回应，都不计分、不进答题历史。 */
 export interface FollowupExchange {
+  /** 回应那条消息的 id：二次优化时按它定位 */
+  id?: number;
   question: string;
   answer: string;
   createdAt?: string;
@@ -33,6 +35,7 @@ export function followupsByAttempt(messages: Message[], attemptCount: number): F
     if (message.role !== "assistant" || message.kind !== "followup" || !pendingQuestion) continue;
     if (questionIndex < 0) continue;
     byQuestion[questionIndex].push({
+      id: message.id,
       question: pendingQuestion.content,
       answer: message.content,
       createdAt: message.createdAt,

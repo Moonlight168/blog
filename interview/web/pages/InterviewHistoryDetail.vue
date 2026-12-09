@@ -4,6 +4,7 @@ import { useRoute, useRouter } from "vue-router";
 import { NButton, NPopconfirm, NSpin, useMessage } from "naive-ui";
 import { api } from "../api";
 import { renderMarkdown } from "../lib/markdown";
+import OptimizeText from "../components/OptimizeText.vue";
 import { durationLabel, resumeLabel, statLabel, timeLabel, topicLabel } from "../lib/format";
 import type { Message, Session } from "../../shared/types.ts";
 import { API } from "../../shared/routes.ts";
@@ -15,6 +16,28 @@ const refilingId = ref<number | null>(null);
 const deleting = ref(false);
 /** 正在删的那道题，用来禁用按钮防重复点击 */
 const deletingAttemptId = ref<number | null>(null);
+/** 正在优化的那一块：attempt 记成 a<id>，追问消息记成 m<id> */
+const optimizingKey = ref<string | null>(null);
+
+/** 二次优化标准答案或追问回应：只改本场记录，已归档题库不动 */
+async function optimize(target: { attemptId?: number; messageId?: number }, instruction: string) {
+  const key = target.attemptId ? `a${target.attemptId}` : `m${target.messageId}`;
+  if (optimizingKey.value) return;
+  optimizingKey.value = key;
+  try {
+    await api(API.interviewOptimize(String(route.params.id)), {
+      method: "POST",
+      body: JSON.stringify({ ...target, instruction }),
+    });
+    // 重新拉一次，标准答案与追问都以服务端为准
+    detail.value = await api(API.interviewReport(String(route.params.id)));
+    message.success("已按你的要求优化");
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : "优化失败");
+  } finally {
+    optimizingKey.value = null;
+  }
+}
 
 /** 删除单题：只删本场历史，已归档的题库与答题历史不受影响 */
 async function removeAttempt(attempt: Attempt) {
@@ -44,7 +67,7 @@ async function removeSession() {
   } finally { deleting.value = false; }
 }
 /** 追问不计分、不归档，但属于本场记录，挂在发生时的题目下回看 */
-interface FollowupExchange { question: string; answer: string; createdAt?: string }
+interface FollowupExchange { id?: number; question: string; answer: string; createdAt?: string }
 /** 总评是三行固定格式，breaks:true 让单换行也生效；html:false 已转义原始 HTML */
 interface Attempt {
   id: number; questionTitle: string; rawAnswer: string;
@@ -166,6 +189,11 @@ onMounted(async () => { try { detail.value = await api(API.interviewReport(Strin
                 <h4>标准答案</h4>
                 <!-- eslint-disable-next-line vue/no-v-html -- markdown-it 以 html:false 渲染，已转义原始 HTML -->
                 <div class="attempt-comment" v-html="renderMarkdown(attempt.standardAnswer)" />
+                <OptimizeText
+                  :busy="optimizingKey === 'a' + attempt.id"
+                  placeholder="想怎么改？比如：再简洁一点、补一个例子、这句话不准确"
+                  @submit="optimize({ attemptId: attempt.id }, $event)"
+                />
               </div>
             </template>
             <div v-if="!attempt.revealed" class="reply-panel">
@@ -191,6 +219,12 @@ onMounted(async () => { try { detail.value = await api(API.interviewReport(Strin
                     <span class="message-label">面试官回应</span>
                     <!-- eslint-disable-next-line vue/no-v-html -- markdown-it 以 html:false 渲染，已转义原始 HTML -->
                     <div class="attempt-comment" v-html="renderMarkdown(item.answer)" />
+                    <OptimizeText
+                      v-if="item.id"
+                      :busy="optimizingKey === 'm' + item.id"
+                      placeholder="想怎么改？比如：再简洁一点、换个说法"
+                      @submit="optimize({ messageId: item.id }, $event)"
+                    />
                   </div>
                 </details>
               </div>

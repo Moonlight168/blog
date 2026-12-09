@@ -608,6 +608,47 @@ export class InterviewAgent {
     return normalizeAnchor(String(result.standardAnswer ?? "").trim()) || standardAnswer;
   }
 
+  /**
+   * 二次优化标准答案：严格按用户这次的提示词改，但仍守住锚点格式与事实边界。
+   * 不走归档校验（校验只认格式，不认用户的修改意图），调用方负责最终 normalize。
+   */
+  async optimizeAnswer({ title, answer, rawAnswer, instruction }: {
+    title: string; answer: string; rawAnswer?: string; instruction: string;
+  }): Promise<string> {
+    const result = await this.#json(
+      `你在帮候选人二次优化一段面试题的标准答案，只返回 JSON：{"standardAnswer":"..."}。\n`
+      + `要求：\n`
+      + `1. 严格按用户这次的修改要求改；没要求动的地方保持原样，不要顺手重写全文。\n`
+      + `2. 保持 Markdown 结构：第一行仍是 **锚点**：\`一行口诀\`，之后是“1. **关键词**：短句”的要点。\n`
+      + `3. 不新增简历里没有的经历、技术或数据；不确定的事实不要写；不要出现“简历”这类旁白。\n`
+      + `4. 只输出修改后的答案正文，不要解释你改了什么。`,
+      `题目：${title}\n`
+      + (rawAnswer ? `候选人当时的回答（只作参考，不要照抄）：\n${rawAnswer}\n` : "")
+      + `原标准答案：\n${answer}\n`
+      + `---\n修改要求：${instruction}`,
+      STABLE_TEMPERATURE,
+      { operation: "answer_optimize", maxTokens: 2_500 },
+    );
+    return normalizeAnchor(String(result.standardAnswer ?? "").trim()) || answer;
+  }
+
+  /** 二次优化追问回应：按用户要求改，口吻和事实保持原样 */
+  async optimizeFollowup({ question, answer, instruction }: {
+    question: string; answer: string; instruction: string;
+  }): Promise<string> {
+    const result = await this.#json(
+      `你在帮候选人二次优化一段面试官对追问的回应，只返回 JSON：{"reply":"..."}。\n`
+      + `要求：严格按用户这次的要求改；保持口语、简洁、准确；不新增简历里没有的事实；`
+      + `只输出修改后的正文，不要解释。`,
+      (question ? `题目：${question}\n` : "")
+      + `原回应：\n${answer}\n`
+      + `---\n修改要求：${instruction}`,
+      STABLE_TEMPERATURE,
+      { operation: "followup_optimize", maxTokens: 1_500 },
+    );
+    return String(result.reply ?? "").trim() || answer;
+  }
+
   async matchChapter({ topic, series, chapters = [] }: {
     topic: string; series: string; chapters: string[];
   }): Promise<string> {

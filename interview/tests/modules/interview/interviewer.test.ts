@@ -304,6 +304,31 @@ test("岗位定制最后阶段考看法：问技术趋势与判断，不考具�
   });
 });
 
+test("二次优化标准答案：按用户要求改，锚点格式保持不变", async () => {
+  await withStubbedChat({ standardAnswer: "**锚点**：扩容翻倍\n1. **要点**：更短" }, async (agent) => {
+    const content = await agent.optimizeAnswer({
+      title: "HashMap 扩容", answer: "**锚点**：`旧口诀`\n1. **旧**：很长的一段", instruction: "更短一点",
+    });
+    const messages = lastBody().messages;
+    assert.match(String(messages[0].content), /严格按用户这次的修改要求改/);
+    assert.match(String(messages[1].content), /更短一点/);
+    assert.match(String(messages[1].content), /HashMap 扩容/);
+    assert.equal(content, "**锚点**：`扩容翻倍`\n1. **要点**：更短", "模型漏了反引号要补回来");
+  });
+});
+
+test("二次优化追问回应：带上原回应与修改要求", async () => {
+  await withStubbedChat({ reply: "更短的回应" }, async (agent) => {
+    const content = await agent.optimizeFollowup({
+      question: "什么是幂等", answer: "很长的回应", instruction: "一句话说完",
+    });
+    const user = String(lastBody().messages[1].content);
+    assert.match(user, /很长的回应/);
+    assert.match(user, /一句话说完/);
+    assert.equal(content, "更短的回应");
+  });
+});
+
 test("岗位定制的提纲按 基础八股 → 项目经历 → 看法 三段拆", async () => {
   await withStubbedChat({ focuses: [] }, async (agent) => {
     await agent.outlineResume({
