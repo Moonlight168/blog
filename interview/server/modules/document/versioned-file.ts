@@ -110,6 +110,13 @@ export function workingDiff(target: DocTarget): string | null {
 }
 
 /**
+ * 自动同步任务的提交（`sync: 2026-12-09 10:45:05`）。
+ * 它每 5 分钟把私有目录里没提交的改动一起提交，包括编辑器里没点保存的中间稿；
+ * 那不是用户主动保存的版本，历史列表里不展示。
+ */
+const AUTO_SYNC_SUBJECT = /^sync[:：]\s*\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}/u;
+
+/**
  * 提交历史（新→旧）。用 --numstat 一次把每次改了多少行也带出来，免得每次提交再单独跑一遍 diff。
  */
 export function historyOf(target: DocTarget, limit = 50): CommitInfo[] {
@@ -118,7 +125,8 @@ export function historyOf(target: DocTarget, limit = 50): CommitInfo[] {
   // body 是多行的，所以用 %x1e 把它和 numstat **夹住**，切出来就是
   // [空, meta, numstat, meta, numstat, …] —— 每个 meta 和它自己的 numstat 紧挨着。
   // 只按 "\n" 切不行：body 的换行会把 numstat 行冲散，改动的行数就统计错了。
-  const raw = git(info.repo, ["log", `--max-count=${limit}`, "--follow",
+  // 同步快照会被过滤掉，所以多扫一些，真正的「保存」才不会被挤出窗口。
+  const raw = git(info.repo, ["log", `--max-count=${Math.max(limit * 4, 200)}`, "--follow",
     "--format=%x1e%H%x1f%aI%x1f%s%x1f%b%x1e", "--numstat", "--", info.relative], true);
   if (!raw) return [];
 
@@ -129,6 +137,8 @@ export function historyOf(target: DocTarget, limit = 50): CommitInfo[] {
     if (!piece.includes("\x1f")) continue;         // 空块，或属于上一个 meta 的 numstat 块
     const [hash, date, subject, body] = piece.split("\x1f");
     if (!hash) continue;
+    // 自动同步的快照不算用户保存，跳过（旧数据里这类提交很多）
+    if (AUTO_SYNC_SUBJECT.test(String(subject ?? "").trim())) continue;
     let added = 0;
     let deleted = 0;
     let binary = false;
