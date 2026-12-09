@@ -285,8 +285,10 @@ const shared: Route[] = [
         const payload = await reviseFlow(kind, body, emit, controller.signal);
         documentRunResults.set(key, {});
         if (streaming) {
-          if (!response.headersSent) response.writeHead(200, { "Content-Type": "application/x-ndjson; charset=utf-8", "Cache-Control": "no-store" });
-          response.end(`${JSON.stringify({ type: EVENT.result, data: payload })}\n`);
+          if (!response.destroyed) {
+            if (!response.headersSent) response.writeHead(200, { "Content-Type": "application/x-ndjson; charset=utf-8", "Cache-Control": "no-store" });
+            response.end(`${JSON.stringify({ type: EVENT.result, data: payload })}\n`);
+          }
           return;
         }
         return payload;
@@ -296,8 +298,10 @@ const shared: Route[] = [
         // 主动停止或客户端已经走了：连接没了，写什么都没人看，也没必要当成错误往上抛
         if (aborted) return;
         if (!streaming) throw error;
-        if (!response.headersSent) response.writeHead(200, { "Content-Type": "application/x-ndjson; charset=utf-8", "Cache-Control": "no-store" });
-        response.end(`${JSON.stringify({ type: EVENT.error, error: (error as Error).message || "AI 处理失败" })}\n`);
+        if (!response.destroyed) {
+          if (!response.headersSent) response.writeHead(200, { "Content-Type": "application/x-ndjson; charset=utf-8", "Cache-Control": "no-store" });
+          response.end(`${JSON.stringify({ type: EVENT.error, error: (error as Error).message || "AI 处理失败" })}\n`);
+        }
       } finally {
         if (heartbeat) clearInterval(heartbeat);
         // 只有仍是自己那一轮才删：中途被新一轮接管时不要抹掉别人的登记
