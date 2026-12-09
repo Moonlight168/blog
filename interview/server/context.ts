@@ -246,7 +246,20 @@ export async function prepareGeneration(session: Session, count = 1): Promise<vo
   if (!focuses.length) return;
   if (count > 1) { target.nextFocuses = focuses; return; }
   target.nextFocus = focuses[0];
-  target.resumeSnippet = resumeSlice(session.resumeExcerpt ?? "", focuses[0]);
+  // 八股考点名不在简历里，切片切不到时改用「专业技能」整段，别回退到整篇简历
+  const resume = session.resumeExcerpt ?? "";
+  target.resumeSnippet = resumeSlice(resume, focuses[0])
+    || (focuses[0].phase === "basics" ? resumeSlice(resume, { section: "专业技能" }) : "");
+}
+
+/**
+ * 本场已经出过多少题（跳过、直接看答案的也算）。
+ * completedCount 只统计答完的，跳过的题不算，用它封顶会永远封不住。
+ */
+export function questionCount(sessionId: string): number {
+  const row = db.prepare("SELECT COUNT(*) AS total FROM messages WHERE session_id=? AND kind='question'")
+    .get(sessionId) as { total?: number } | undefined;
+  return Number(row?.total ?? 0);
 }
 
 export { focusPayload, rowToSession };

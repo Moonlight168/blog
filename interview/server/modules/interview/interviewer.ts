@@ -65,7 +65,10 @@ function askedBlock(session: SessionWithFocus): string {
 function focusBlock(next: Focus | undefined): string {
   if (!next?.label) return "";
   const round = (next.round ?? 1) > 1 ? `，第 ${next.round} 轮` : "";
-  return `本轮要考察的考点（第 ${next.index}/${next.total} 个${round}）：${next.label}\n`
+  const phase = next.phase === "basics" ? "基础知识（八股）"
+    : next.phase === "view" ? "开放看法"
+      : next.phase === "project" ? "项目经历" : "";
+  return `本轮要考察的考点（第 ${next.index}/${next.total} 个${round}）${phase ? `［${phase}］` : ""}：${next.label}\n`
     + (next.section ? `出自简历板块：${next.section}\n` : "")
     + (next.intent ? `考察意图：${next.intent}\n` : "")
     + ((next.round ?? 1) > 1 ? `这个考点前面已经问过一轮，这次换一个常见的使用场景或对比角度，不要再问同一个事实性问题，也不要超出应届生/初级范围。\n` : "")
@@ -90,18 +93,30 @@ function resumeBlock(session: SessionWithFocus): string {
  * 标准答案要像面试现场的口述稿，而不是知识笔记：
  * 不同场景给不同骨架，并要求核心点少、句子完整、方便记忆。
  */
-function answerSceneBlock(session: SessionWithFocus): string {
+function answerSceneBlock(session: SessionWithFocus, phase?: Focus["phase"]): string {
   const readable = `可读性要求：一级要点尽量少，每条主句只讲一件事、尽量短；`
     + `每条二级补充只写一个事实、命令或例子，尽量简短，不要用分号把多个概念挤在一行。\n`
     + `反例（太挤）：1. **对象与 GC**：新对象先在 Eden 分配，Survivor 间复制，达到年龄阈值后晋升老年代\n`
     + `正例（清楚）：1. **对象分配**：新对象先进入 Eden\n   - 存活对象在 Survivor 间复制，年龄达标后晋升老年代\n`;
+  // 岗位定制第一阶段考八股：答案讲知识点本身，不套项目故事
+  if (session.mode === "jd" && phase === "basics") {
+    return `答案按面试现场口述来写：先给结论，再讲 2 到 3 个关键点（原理、区别），最后落到一个典型场景或坑；`
+      + `每个要点写成能直接说出口的完整短句，核心点不超过 3 个，方便记忆。\n` + readable;
+  }
+  // 岗位定制最后阶段考看法：讲自己的判断和理由，不背概念
+  if (session.mode === "jd" && phase === "view") {
+    return `答案像面试现场谈自己的判断：先亮观点，再给两三条理由或例子，最后收一句结论；`
+      + `不要背概念、不要堆知识点清单；每个要点写成能直接说出口的完整短句。\n` + readable;
+  }
   // 只有「简历深挖」才按方向圈定板块：选了具体岗位就按 JD 正常出题，方向不生效
   if (session.mode === "jd" && isResumeDeepDive(session) && session.resumeFocus !== "project") {
     return `答案按面试现场口述来写：先给结论，再讲 2 到 3 个关键点（原理、区别），最后落到一个典型场景或坑；`
       + `每个要点写成能直接说出口的完整短句，核心点不超过 3 个，方便记忆。\n` + readable;
   }
   if (session.mode === "jd") {
-    return `答案按“背景一句 → 我的做法 → 为什么这么选 → 结果”组织，像在面试里讲自己真做过的项目；`
+    // 重写标准答案时拿不到本轮考点，这里兼容项目题与八股题两种口径
+    return `答案按面试现场口述来写：先给结论，再讲 2 到 3 个关键点；`
+      + `讲项目经历时按“背景一句 → 我的做法 → 为什么这么选 → 结果”组织，讲知识点时讲原理、区别与典型用法；`
       + `每个要点写成能直接说出口的完整短句，核心点不超过 3 个，方便记忆。\n` + readable;
   }
   return `答案像候选人当场回答：先给结论，再展开 2 到 3 个关键点；`
@@ -299,8 +314,11 @@ export class InterviewAgent {
     const jdMode = session.mode === "jd";
     // 简历深挖：目标岗位为空或就是「简历深挖」文件，不注入 JD，只按简历板块出题
     const deepDive = isResumeDeepDive(session);
-    // 技能方向要出八股/原理题，不能滑回项目经历 —— 同样只在简历深挖时生效
-    const skillFocus = deepDive && session.resumeFocus !== "project";
+    // 岗位定制的考点计划分三段：基础知识（八股）→ 项目经历 → 看法
+    const phase = jdMode && !deepDive ? session.nextFocus?.phase : undefined;
+    // 技能方向的八股题不能滑回项目经历；看法题同理，不绑定某个项目
+    const skillFocus = (deepDive && session.resumeFocus !== "project")
+      || phase === "basics" || phase === "view";
     const jdExcerpt = deepDive ? "" : session.jdExcerpt;
     // 「不指定章节」的两种：岗位定制（分类也归模型挑）和「全部」（分类由会话定、章节在本分类里挑）
     const openMode = jdMode || !String(session.chapterPath ?? "").trim();
@@ -324,7 +342,11 @@ export class InterviewAgent {
           ? `围绕候选人简历里的「实习与项目经历」深挖一道新的、真实面试口吻的问题——只看简历本身，不问与该板块无关的内容。`
           : `围绕候选人简历「专业技能」里的一个知识点出一道八股/原理型问题——考这个技术点本身（原理、区别、使用场景、坑），不要问具体项目经历，也不要让答案依赖某个项目。`)
         : jdMode
-          ? `围绕目标岗位 JD 与候选人简历生成一道新的、真实面试口吻的问题——考察 JD 里强调、而简历中值得深挖的能力。`
+          ? (phase === "basics"
+            ? `围绕目标岗位 JD 要求、且候选人专业技能里出现的基础知识出一道八股/原理题——考技术点本身（原理、区别、使用场景、坑），不要问具体项目经历。`
+            : phase === "view"
+              ? `围绕目标岗位方向出一道开放性的看法题——考候选人对技术趋势、工程习惯或做事方式的判断，不要考具体语法或实现细节。`
+              : `围绕目标岗位 JD 与候选人简历生成一道新的、真实面试口吻的问题——考察 JD 里强调、而简历中值得深挖的能力。`)
           : openMode
             ? `围绕「${session.series}」这个方向**岗位上普遍要求的技能**，结合候选人简历生成一道新的、真实面试口吻的问题。`
             : `围绕指定章节并结合简历生成一道新的、真实面试口吻的问题。`)
@@ -335,11 +357,13 @@ export class InterviewAgent {
       + `标准答案严格按下方「当前会话规则快照」里的格式写，不要加开场白或额外说明；硬性限制：`
       + `技术题第一行固定为 **锚点**：\`一行口诀\`，随后 1–6 个“数字. **关键词**：主句”要点（主句 ≤30 字）+ 3 空格缩进的二级补充，含补充在内总计不超过 15 行；`
       + `软素质题锚点之后写一段口语、不超过 4 行。`
-      + answerSceneBlock(session)
+      + answerSceneBlock(session, phase)
       // 不点明的话，标准答案会写成「如订单列表按状态分组」这种放之四海皆可的模板，背了也没用
-      + (skillFocus
-        ? `标准答案讲清这个知识点本身的原理、区别与典型用法，不要绑定具体项目经历，也不要出现“我在项目里…”这类叙述；`
-        : `标准答案用第一人称讲简历里真实做过的事（点名项目名、技术栈或具体业务场景），不要用“如订单列表…”这类占位示例；`)
+      + (phase === "view"
+        ? `标准答案写成候选人当场会说的看法：先亮观点，再给两三条理由或例子，不要背概念、不要堆知识点清单；`
+        : skillFocus
+          ? `标准答案讲清这个知识点本身的原理、区别与典型用法，不要绑定具体项目经历，也不要出现“我在项目里…”这类叙述；`
+          : `标准答案用第一人称讲简历里真实做过的事（点名项目名、技术栈或具体业务场景），不要用“如订单列表…”这类占位示例；`)
       // 只说「落到简历上」它会写成「对应简历那版…」——站在文档外面讲解，候选人当场没法这么说
       + `但不要出现“简历”“对应简历那版”这类旁白，也不要解释这道题在考什么，直接给当场能背出来的答案。`
       // 模型会把 JD 要求的能力直接安到候选人头上（简历没写知识库，却出成“你的检索工具怎么优化召回”），
@@ -402,17 +426,15 @@ export class InterviewAgent {
   }
 
   /**
-   * 把简历 + JD 拆成**按简历板块顺序**的有序考点表（一次调用）。
+   * 把简历 + JD 拆成**按面试顺序**的有序考点表（一次调用）。
    * 只要结构、不产标准答案，所以不注入格式规范快照——输入能省一半以上。
    */
   async outlineResume({ session }: { session: SessionWithFocus }): Promise<unknown> {
-    const deepDive = isResumeDeepDive(session);
+    if (!isResumeDeepDive(session)) return this.#outlineJob(session);
     const focus = session.resumeFocus === "project" ? "project" : "skill";
     const sectionScope = focus === "project"
       ? `只拆「实习经历」和「项目经历」两个板块，专业技能板块不要列。`
       : `只拆「专业技能」板块，实习经历和项目经历不要列。`;
-    // 简历深挖不注入 JD；具体岗位也只在简历侧限定方向
-    const jdExcerpt = deepDive ? "" : session.jdExcerpt;
     return this.#json(
       `你在帮面试官准备提问提纲。${sectionScope}按简历本身的板块顺序拆出可考察的考点。`
       + DIFFICULTY_GUIDE
@@ -420,10 +442,34 @@ export class InterviewAgent {
       + `section 填简历里的板块名（如“专业技能”“实习经历”“项目经历”）；`
       + `anchor 填该考点所属段落开头的关键词（项目名或公司名，用来回查简历原文）；`
       + `intent 用一句话说明这道题想考什么。\n`
-      + (jdExcerpt ? `目标是下面这个岗位，JD 强调的能力对应的考点要适当靠前。\n` : "")
       + `只返回 JSON：{"focuses":[{"section":"板块名","anchor":"段落关键词","label":"考点名","intent":"考察意图"}]}，最多 18 条。`,
-      `简历：\n${session.resumeExcerpt}\n`
-      + (jdExcerpt ? `目标岗位 JD：\n${jdExcerpt}\n` : ""),
+      `简历：\n${session.resumeExcerpt}\n`,
+      STABLE_TEMPERATURE,
+      { operation: "outline", maxTokens: 1_500 },
+    );
+  }
+
+  /**
+   * 岗位定制的提纲：按真实面试顺序拆三段 —— 基础知识（八股）→ 项目经历 → 看法题。
+   *
+   * 以前只按简历板块拆，导致整场面试全是项目题；JD 里要求的技术栈反而没被考到。
+   * 八股占比最多，项目次之，最后留两条开放题看表达和判断。
+   */
+  async #outlineJob(session: SessionWithFocus): Promise<unknown> {
+    return this.#json(
+      `你在帮面试官准备一场常规技术面试的提问提纲。候选人是应届生或初级工程师，目标是下面这个岗位。`
+      + DIFFICULTY_GUIDE
+      + `按真实面试的顺序拆成三段，总数 12 条左右（基础知识 6～7 条、项目经历 3～4 条、看法 2 条），最多不超过 18 条：\n`
+      + `1. 基础知识（phase=basics）：从 JD 要求、且候选人专业技能里出现的技术中，拆出一个个具体的基础/八股知识点`
+      + `（如“HashMap 扩容机制”“MySQL 索引失效的场景”“线程池参数怎么定”），考原理、区别、使用场景和常见坑，不要绑定某个项目；\n`
+      + `2. 项目经历（phase=project）：从实习/项目经历里挑 3～5 个值得深挖的做法与取舍，anchor 填项目名或公司名；\n`
+      + `3. 看法（phase=view）：最后 2 条开放题，围绕这个岗位方向的技术趋势、工程习惯或成长方式`
+      + `（如“你怎么看 AI 应用开发里模型能力的边界”），考表达和判断，不考具体语法。\n`
+      + `顺序必须按「基础知识 → 项目经历 → 看法」排列，不要打乱。\n`
+      + `每个考点要落到具体技术点或取舍上，不要写成“了解某技术”这类泛泛的话。\n`
+      + `section 填所属阶段名（基础知识 / 项目经历 / 看法），basics 的 anchor 留空；intent 用一句话说明这道题想考什么。\n`
+      + `只返回 JSON：{"focuses":[{"phase":"basics","section":"基础知识","anchor":"","label":"考点名","intent":"考察意图"}]}，最多 18 条。`,
+      `简历：\n${session.resumeExcerpt}\n目标岗位 JD：\n${session.jdExcerpt}\n`,
       STABLE_TEMPERATURE,
       { operation: "outline", maxTokens: 1_500 },
     );

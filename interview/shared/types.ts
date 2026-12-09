@@ -30,6 +30,11 @@ export interface Focus {
   /** 简历里的定位锚点（通常是项目名），切片时最先试它 */
   anchor?: string;
   intent?: string;
+  /**
+   * 面试阶段。岗位定制的考点计划按「基础八股 → 项目经历 → 看法」排，
+   * 出题与标准答案按它切换口径；老计划没有这个字段，按项目题处理。
+   */
+  phase?: "basics" | "project" | "view";
   index?: number;
   total?: number;
   round?: number;

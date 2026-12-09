@@ -7,6 +7,14 @@ import type { Message, Session } from "../../../shared/types.ts";
 const NEXT_RE = /^(下一题|下一个|next)$/iu;
 const END_RE = /^(结束|结束面试|到此为止|end)$/iu;
 
+/**
+ * 一场最多问多少题：按最长实际面试 60 分钟、每题约 5 分钟估算。
+ * 不限时的场次也按这个封顶——否则考点计划会一轮轮循环下去，永远问不完。
+ */
+const MAX_INTERVIEW_MINUTES = 60;
+const MINUTES_PER_QUESTION = 5;
+const MAX_INTERVIEW_QUESTIONS = Math.floor(MAX_INTERVIEW_MINUTES / MINUTES_PER_QUESTION);
+
 function fallbackSummary(attempts: Array<{ title: string; score: number; comment: string }>): string {
   if (!attempts.length) return "本场面试已结束。本场没有形成可评分的回答，建议下一场先完整回答 2～3 道题再查看能力趋势。";
   const average = Math.round(attempts.reduce((sum, item) => sum + Number(item.score || 0), 0) / attempts.length);
@@ -34,11 +42,11 @@ async function followupTextForRecord(agent: any, question: string, input: string
   }
 }
 
-export async function handleInterviewMessage({ session, text, piAgent, agent, archive, listAttempts, onEvent, signal }: any): Promise<TurnResult> {
+export async function handleInterviewMessage({ session, text, piAgent, agent, archive, listAttempts, onEvent, signal, questionCount }: any): Promise<TurnResult> {
   if (session.status !== "active") throw new Error("面试已结束");
   if (expired(session)) return advanceInterview({ session, ending: true, agent, listAttempts });
   const input = text.trim();
-  if (NEXT_RE.test(input)) return advanceInterview({ session, ending: false, agent, listAttempts });
+  if (NEXT_RE.test(input)) return advanceInterview({ session, ending: false, agent, listAttempts, questionCount });
   if (END_RE.test(input)) return advanceInterview({ session, ending: true, agent, listAttempts });
   // 本题已经直接看过答案：之后的输入只当追问答疑，不再评分
   if ((session.currentQuestion as any)?.revealed) {
@@ -149,18 +157,29 @@ export function revealAnswer({ session, db }: { session: Session; db: any }): Tu
   };
 }
 
-export async function advanceInterview({ session, ending, agent, listAttempts }: any): Promise<TurnResult> {
+export async function advanceInterview({ session, ending, agent, listAttempts, questionCount }: any): Promise<TurnResult> {
   const messages: Message[] = [];
   const nextPaperIndex = (session.paperIndex ?? 0) + 1;
   const paperFinished = session.mode === "written" && nextPaperIndex >= (session.paperQuestions?.length ?? 0);
-  if (ending || paperFinished) {
+  // 问满上限就收尾：不限时场次靠它封顶，避免一直下一题
+  const reachedLimit = !ending && session.mode !== "written"
+    && Number(questionCount ?? 0) >= MAX_INTERVIEW_QUESTIONS;
+  if (ending || paperFinished || reachedLimit) {
     session.status = "completed";
     session.endedAt = new Date().toISOString();
     const attempts = listAttempts?.(session.id) ?? [];
     let summary;
     try { summary = await agent.summarize({ session, attempts }); }
     catch { summary = fallbackSummary(attempts); }
-    return { session, messages: [{ role: "assistant", kind: "summary", content: summary }] };
+    if (reachedLimit) {
+      messages.push({
+        role: "assistant",
+        kind: "notice",
+        content: `本场已问满 ${MAX_INTERVIEW_QUESTIONS} 题，按最长实际面试时长封顶。想继续练习可以新建一场，下面对本场做总结。`,
+      });
+    }
+    messages.push({ role: "assistant", kind: "summary", content: summary });
+    return { session, messages };
   }
   let next;
   if (session.mode === "written") {

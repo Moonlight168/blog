@@ -18,7 +18,7 @@ import { attemptMessageIds, followupsByAttempt } from "../modules/interview/tran
 import { listRealInterviews, readRealInterview } from "../modules/interview/real.ts";
 import {
   HR_CHAPTER, HR_SERIES, agent, archive, attemptStats, averageScore,
-  db, focusPayload, interviewRuns, messagesFor, persistTurn, piAgent, prepareGeneration, questionIndex,
+  db, focusPayload, interviewRuns, messagesFor, persistTurn, piAgent, prepareGeneration, questionCount, questionIndex,
   rowToSession, ruleSnapshot, sessionLocks, listAttempts,
 } from "../context.ts";
 
@@ -255,6 +255,8 @@ export default [
         // 只有「下一题」会出题；出题前把已问过的题和本轮考点挂到 session 上供提示词使用
         const wasExpired = expired(session);
         if (action === "next" && !wasExpired) await prepareGeneration(session, 1);
+        // 本场已出过多少题：问满上限时 advanceInterview 会直接收尾
+        const askedCount = questionCount(session.id);
         const result = wasExpired
           ? await advanceInterview({ session, ending: true, agent, listAttempts })
           : action === "reveal"
@@ -262,10 +264,10 @@ export default [
             : session.status !== "active"
               ? await handleInterviewFollowup({ session, text: content, piAgent, agent, onEvent: emit, signal: requestController.signal })
               : action
-                ? await advanceInterview({ session, ending: action === "end", agent, listAttempts })
+                ? await advanceInterview({ session, ending: action === "end", agent, listAttempts, questionCount: askedCount })
                 : await handleInterviewMessage({
                   session, text: content, piAgent, agent, archive, listAttempts,
-                  onEvent: emit, signal: requestController.signal,
+                  onEvent: emit, signal: requestController.signal, questionCount: askedCount,
                 });
 
         try {
