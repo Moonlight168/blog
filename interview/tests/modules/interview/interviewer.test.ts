@@ -256,7 +256,7 @@ test("目标是「简历深挖」文件时同样不注入 JD，技能方向要�
   });
 });
 
-test("选了具体岗位时仍注入 JD，并按方向限定简历侧范围", async () => {
+test("选了具体岗位时仍注入 JD，按岗位正常出题（不再按方向圈定板块）", async () => {
   await withStubbedChat(QUESTION_REPLY, async (agent) => {
     await agent.generateQuestion({
       session: makeSession({
@@ -267,7 +267,80 @@ test("选了具体岗位时仍注入 JD，并按方向限定简历侧范围", as
     });
     const messages = lastBody().messages;
     assert.match(JSON.stringify(messages), /LangGraph/, "具体岗位的 JD 正文要进提示词");
-    assert.match(String(messages[0].content), /实习与项目经历/);
+    assert.ok(!/只考察候选人简历里的/.test(String(messages[0].content)), "具体岗位不该再用方向圈定板块");
+  });
+});
+
+test("岗位定制第一阶段考八股：只考知识点本身，不套项目经历", async () => {
+  await withStubbedChat(QUESTION_REPLY, async (agent) => {
+    await agent.generateQuestion({
+      session: makeSession({
+        mode: "jd", series: "岗位定制", chapterPath: "",
+        jdPath: "resume/zhangsan/jobs/AI应用.md", jdExcerpt: JD,
+        resumeExcerpt: "简历", skillSnapshot: "",
+        nextFocus: { label: "HashMap 扩容机制", phase: "basics", section: "基础知识", intent: "考原理", index: 1, total: 12, round: 1 },
+      }),
+    });
+    const system = String(lastBody().messages[0].content);
+    assert.match(system, /八股\/原理题/);
+    assert.match(system, /不要绑定具体项目经历/);
+    assert.match(String(lastBody().messages[1].content), /基础知识（八股）/);
+  });
+});
+
+test("岗位定制最后阶段考看法：问技术趋势与判断，不考具体语法", async () => {
+  await withStubbedChat(QUESTION_REPLY, async (agent) => {
+    await agent.generateQuestion({
+      session: makeSession({
+        mode: "jd", series: "岗位定制", chapterPath: "",
+        jdPath: "resume/zhangsan/jobs/AI应用.md", jdExcerpt: JD,
+        resumeExcerpt: "简历", skillSnapshot: "",
+        nextFocus: { label: "怎么看 AI 应用开发的边界", phase: "view", section: "看法", intent: "考表达", index: 12, total: 12, round: 1 },
+      }),
+    });
+    const system = String(lastBody().messages[0].content);
+    assert.match(system, /开放性的看法题/);
+    assert.match(system, /亮观点/);
+  });
+});
+
+test("二次优化标准答案：按用户要求改，锚点格式保持不变", async () => {
+  await withStubbedChat({ standardAnswer: "**锚点**：扩容翻倍\n1. **要点**：更短" }, async (agent) => {
+    const content = await agent.optimizeAnswer({
+      title: "HashMap 扩容", answer: "**锚点**：`旧口诀`\n1. **旧**：很长的一段", instruction: "更短一点",
+    });
+    const messages = lastBody().messages;
+    assert.match(String(messages[0].content), /严格按用户这次的修改要求改/);
+    assert.match(String(messages[1].content), /更短一点/);
+    assert.match(String(messages[1].content), /HashMap 扩容/);
+    assert.equal(content, "**锚点**：`扩容翻倍`\n1. **要点**：更短", "模型漏了反引号要补回来");
+  });
+});
+
+test("二次优化追问回应：带上原回应与修改要求", async () => {
+  await withStubbedChat({ reply: "更短的回应" }, async (agent) => {
+    const content = await agent.optimizeFollowup({
+      question: "什么是幂等", answer: "很长的回应", instruction: "一句话说完",
+    });
+    const user = String(lastBody().messages[1].content);
+    assert.match(user, /很长的回应/);
+    assert.match(user, /一句话说完/);
+    assert.equal(content, "更短的回应");
+  });
+});
+
+test("岗位定制的提纲按 基础八股 → 项目经历 → 看法 三段拆", async () => {
+  await withStubbedChat({ focuses: [] }, async (agent) => {
+    await agent.outlineResume({
+      session: makeSession({
+        mode: "jd", jdPath: "resume/zhangsan/jobs/AI应用.md", jdExcerpt: JD,
+        resumeFocus: "skill", resumeExcerpt: "简历",
+      }),
+    });
+    const prompt = JSON.stringify(lastBody().messages);
+    assert.match(prompt, /基础知识（phase=basics）/);
+    assert.match(prompt, /顺序必须按「基础知识 → 项目经历 → 看法」/);
+    assert.match(prompt, /LangGraph/, "岗位提纲要带 JD");
   });
 });
 

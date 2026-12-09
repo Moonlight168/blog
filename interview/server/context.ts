@@ -45,6 +45,25 @@ export const archiveWriter = createArchive({
 /** 同一会话的消息串行处理；暂停/丢弃也要先看它。跨路由共享，故放在这里。 */
 export const sessionLocks = new Set<string>();
 
+/**
+ * 正在跑的那一轮请求（按会话 id）。
+ *
+ * 手机切后台、锁屏时连接会断，但不该把这一轮丢掉：服务端继续跑完并落库，
+ * 前端回到前台拉一次记录就能补上。只有显式「停止生成」走 cancel 接口才真的中断。
+ */
+export const interviewRuns = new Map<string, AbortController>();
+
+/**
+ * 正在改的文档（按「类型:文件名」）。
+ *
+ * 和面试那一轮同理：手机切后台、锁屏、切页面都不该让改到一半的稿子停下。
+ * 前端回来先查状态，等服务端改完再把盘上的内容读回来。
+ */
+export const documentRuns = new Map<string, AbortController>();
+
+/** 每份文档最近一次改稿的结果（只在没在跑时读）：「改了」还是「失败了、错在哪」 */
+export const documentRunResults = new Map<string, { error?: string }>();
+
 let archiveTail: Promise<void> = Promise.resolve();
 
 async function acquireArchiveLock(): Promise<() => void> {
@@ -227,7 +246,20 @@ export async function prepareGeneration(session: Session, count = 1): Promise<vo
   if (!focuses.length) return;
   if (count > 1) { target.nextFocuses = focuses; return; }
   target.nextFocus = focuses[0];
-  target.resumeSnippet = resumeSlice(session.resumeExcerpt ?? "", focuses[0]);
+  // 八股考点名不在简历里，切片切不到时改用「专业技能」整段，别回退到整篇简历
+  const resume = session.resumeExcerpt ?? "";
+  target.resumeSnippet = resumeSlice(resume, focuses[0])
+    || (focuses[0].phase === "basics" ? resumeSlice(resume, { section: "专业技能" }) : "");
+}
+
+/**
+ * 本场已经出过多少题（跳过、直接看答案的也算）。
+ * completedCount 只统计答完的，跳过的题不算，用它封顶会永远封不住。
+ */
+export function questionCount(sessionId: string): number {
+  const row = db.prepare("SELECT COUNT(*) AS total FROM messages WHERE session_id=? AND kind='question'")
+    .get(sessionId) as { total?: number } | undefined;
+  return Number(row?.total ?? 0);
 }
 
 export { focusPayload, rowToSession };

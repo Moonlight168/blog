@@ -14,6 +14,12 @@ import type { Focus, Session } from "../../../shared/types.ts";
 const MAX_FOCUS = 18;
 
 /**
+ * 考点计划的版本。改过提纲口径就 +1：计划按「简历 + JD」缓存，不换版本的话
+ * 老用户会一直用旧计划（比如当初只拆了项目题的版本），新口径永远不生效。
+ */
+const PLAN_VERSION = 2;
+
+/**
  * 计划只用到这两个依赖的各一个方法，所以按**结构**收窄，而不是要求整个 QuestionIndex / InterviewAgent。
  * 这样调用方（含测试）不必为了出一个计划去造一整套索引与模型客户端。
  */
@@ -35,7 +41,16 @@ export function planKey(session: Session): string {
   // 岗位定制：技能与项目是两个互不相同的考点池，各自推进进度；
   // 简历深挖（jdPath 为空）也要和具体岗位区分开，否则复用别人岗位的考点。
   const focus = session.resumeFocus === "project" ? "project" : "skill";
-  return `jd|${session.resumePath}|${session.jdPath ?? ""}|${focus}|${version}`;
+  return `jd|${session.resumePath}|${session.jdPath ?? ""}|${focus}|v${PLAN_VERSION}|${version}`;
+}
+
+/** 考点所属阶段：模型偶尔把 phase 写成中文，按关键词兜一下，缺省按项目题处理 */
+function focusPhase(phase: unknown, section: string): Focus["phase"] {
+  const value = String(phase ?? "").trim();
+  if (value === "basics" || value === "project" || value === "view") return value;
+  if (/基础|八股|原理/u.test(section)) return "basics";
+  if (/看法|观点|趋势|开放/u.test(section)) return "view";
+  return "project";
 }
 
 /** 章节模式的考点表：直接拿题库里这一章已有的题目标题（0 成本，不调模型） */
@@ -59,6 +74,7 @@ export async function resumeFocuses(agent: ResumeOutliner, session: Session): Pr
       section: String(item?.section ?? "").trim(),
       anchor: String(item?.anchor ?? "").trim(),
       intent: String(item?.intent ?? "").trim(),
+      phase: focusPhase(item?.phase, String(item?.section ?? "")),
     }))
     .filter((item) => item.label)
     .slice(0, MAX_FOCUS);

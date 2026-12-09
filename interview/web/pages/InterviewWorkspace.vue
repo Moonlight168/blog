@@ -8,6 +8,8 @@ import type { Chapter, Message, ResumeFocus, Session, TopicSeries } from "../../
 import { API } from "../../shared/routes.ts";
 import { useSpeechSynthesis } from "../composables/useSpeechSynthesis";
 import { EVENT } from "../../shared/events.ts";
+import ChatJumps from "../components/ChatJumps.vue";
+import OptimizeText from "../components/OptimizeText.vue";
 
 const toast = useMessage();
 // 模型输出一律按 markdown 渲染（含中文紧贴加粗的处理，见 web/markdown.ts）
@@ -17,6 +19,8 @@ const sending = ref(false);
 const pendingAction = ref<"" | "next" | "end" | "reveal" | "send">("");
 const aiStage = ref("");
 const activeRequest = ref<AbortController | null>(null);
+/** 用户点了「停止生成」：等待服务端收尾的轮询要停下来 */
+const stopRequested = ref(false);
 const resumeDir = ref("");
 const savingDir = ref(false);
 /** 服务器没有图形界面时，隐藏「浏览」，直接手填路径 */
@@ -55,9 +59,6 @@ const chat = ref<HTMLElement>();
 const now = ref(Date.now());
 let timer: number | undefined;
 let lastExpirySync = 0;
-/** 距顶部超过这个距离才显示「回到开头」，避免刚进入就出现 */
-const BACK_TO_TOP_OFFSET = 240;
-const showBackToTop = ref(false);
 
 const chapters = computed<Chapter[]>(() => topics.value.find((item) => item.name === series.value)?.chapters ?? []);
 /** 岗位定制模式：按目标岗位 + 简历出题，不需要（也不校验）知识分类与章节 */
@@ -756,11 +757,56 @@ async function start() {
   finally { sending.value = false; }
 }
 
+/** 服务端已经写下这条消息之后的新内容，说明这一轮落库完成 */
+function hasNewMessages(messages: Message[], lastMessageId: number) {
+  return messages.some((item) => (item.id ?? 0) > lastMessageId);
+}
+
+/**
+ * 手机切后台、锁屏会掐断连接，但服务端不会跟着停：这一轮仍会跑完并落库。
+ * 这里等它写完再把服务端记录拉回来，用户不用重发，也不会看到「网络中断」。
+ */
+async function waitForServerTurn(lastMessageId: number): Promise<boolean> {
+  aiStage.value = "连接中断，正在等服务端把这一轮处理完…";
+  // 3 秒一次；页面在后台时定时器会被节流，回到前台会自然继续查
+  for (let attempt = 0; attempt < 40; attempt += 1) {
+    if (stopRequested.value) return false;
+    const id = session.value?.id;
+    if (!id) return false;
+    const data = await api<{ session: Session; messages: Message[] }>(API.interview(id)).catch(() => null);
+    if (data && hasNewMessages(data.messages, lastMessageId)) {
+      session.value = data.session;
+      messages.value = data.messages;
+      if (!["active", "paused"].includes(data.session.status)) localStorage.removeItem("interview-session");
+      await scrollBottom();
+      return true;
+    }
+    await new Promise((resolve) => window.setTimeout(resolve, 3_000));
+  }
+  return false;
+}
+
+/** 停止生成：先让服务端中断这一轮，再断本地的流；顺序反了服务端会把结果写完 */
+async function stopGenerating() {
+  const id = session.value?.id;
+  if (!id) return;
+  stopRequested.value = true;
+  try { await api(API.interviewCancel(id), { method: "POST" }); } catch { /* 没在跑或已结束，本地照样断 */ }
+  activeRequest.value?.abort();
+}
+
 /** 返回是否成功，调用方（如结束确认弹窗）据此决定要不要关窗。 */
 async function submit(body: Record<string, unknown>, restoreDraft?: () => void) {
   if (!session.value || sending.value) return false;
   sending.value = true;
+  stopRequested.value = false;
   let streamedText = "";
+  // 失败恢复时要判断「服务端有没有写下这一轮」，所以发之前先记住当前最后一条消息
+  const lastMessageId = messages.value.reduce((max, item) => Math.max(max, item.id ?? 0), 0);
+  // 切后台时系统会掐断连接：记一下，失败后按「服务端还在跑」处理
+  let hiddenDuringRequest = false;
+  const watchVisibility = () => { if (document.visibilityState === "hidden") hiddenDuringRequest = true; };
+  document.addEventListener("visibilitychange", watchVisibility);
   // 自己发的消息先上屏：等模型整轮跑完才出现，看起来就像「没发出去」。
   // 成功后整体换成服务端返回的 messages，失败时随 pending 一起回滚。
   const localMessage: Message | null = typeof body.content === "string" && body.content.trim()
@@ -816,6 +862,8 @@ async function submit(body: Record<string, unknown>, restoreDraft?: () => void) 
     messages.value = messages.value
       .filter((item) => !(item.pending && item.role === "assistant"))
       .map((item) => (item.pending ? { ...item, pending: false } : item));
+    // 切后台导致的断连不算失败：服务端还在跑，等它写完直接显示
+    if (hiddenDuringRequest && !activeRequest.value?.signal.aborted && await waitForServerTurn(lastMessageId)) return true;
     toast.error((error as Error).name === "AbortError" ? "已取消本次 AI 处理" : (error as Error).message);
     // 用服务端的真实记录覆盖，界面才会和 AI 的上下文一致
     const synced = await syncMessages();
@@ -825,7 +873,7 @@ async function submit(body: Record<string, unknown>, restoreDraft?: () => void) 
     if (!saved) restoreDraft?.();
     return false;
   }
-  finally { sending.value = false; aiStage.value = ""; activeRequest.value = null; }
+  finally { document.removeEventListener("visibilitychange", watchVisibility); sending.value = false; aiStage.value = ""; activeRequest.value = null; }
 }
 
 async function send(value = draft.value) {
@@ -899,8 +947,11 @@ async function endAndDiscard() {
 }
 
 async function scrollBottom(behavior: ScrollBehavior = "smooth") { await nextTick(); chat.value?.scrollTo({ top: chat.value.scrollHeight, behavior }); }
-function onChatScroll() { showBackToTop.value = (chat.value?.scrollTop ?? 0) > BACK_TO_TOP_OFFSET; }
-async function scrollToTop() { await nextTick(); chat.value?.scrollTo({ top: 0, behavior: "smooth" }); }
+/** 优化成功后只替换这一条气泡的内容，不整页刷新 */
+function replaceMessageContent(messageId: number | undefined, content: string) {
+  if (!messageId) return;
+  messages.value = messages.value.map((item) => (item.id === messageId ? { ...item, content } : item));
+}
 function newInterview() { session.value = null; messages.value = []; localStorage.removeItem("interview-session"); }
 
 // 切换模式时**不动** series/chapterPath/jdPath 的真实值，只让选择框显示成空
@@ -997,7 +1048,7 @@ onBeforeUnmount(() => { window.clearInterval(timer); activeRequest.value?.abort(
         </div>
       </div>
       <div class="messages-shell">
-        <div ref="chat" class="messages" @scroll="onChatScroll">
+        <div ref="chat" class="messages">
         <div v-if="!messages.length" class="welcome">
           <div class="welcome-orb">问</div><h2>准备好，把理解说出来</h2>
           <p>每条回答都会立刻得到点评和标准答案。有疑问可以直接追问，答完点「下一题」。</p>
@@ -1026,12 +1077,17 @@ onBeforeUnmount(() => { window.clearInterval(timer); activeRequest.value?.abort(
               <svg v-else-if="!speakingPaused" class="speak-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>
               <svg v-else class="speak-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
             </button>
+            <!-- 标准答案与追问回应可以按自己的要求二次优化 -->
+            <OptimizeText
+              v-if="message.id && !message.pending && (message.kind === 'answer' || (message.role === 'assistant' && message.kind === 'followup'))"
+              :session-id="session?.id ?? ''"
+              :message-id="message.id"
+              @optimized="(content) => replaceMessageContent(message.id, content)"
+            />
           </div>
         </article>
         </div>
-        <button v-if="showBackToTop" class="back-to-top" type="button" title="回到开头" aria-label="回到开头" @click="scrollToTop">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5l-7 7 1.4 1.4L11 8.8V19h2V8.8l4.6 4.6L19 12z" /></svg>
-        </button>
+        <ChatJumps :target="chat" />
       </div>
       <div class="composer" :class="{ disabled: !session || paused }">
         <div class="composer-input">
@@ -1061,7 +1117,7 @@ onBeforeUnmount(() => { window.clearInterval(timer); activeRequest.value?.abort(
             <n-button :disabled="!active || sending || pausing" @click="endConfirmOpen = true">结束</n-button>
             <n-button :class="{ 'btn-loading': pendingAction === 'reveal' }" :disabled="!active || sending || pausing || !session?.currentQuestion || Boolean(session.currentQuestion?.revealed)" :loading="pendingAction === 'reveal'" @click="act('reveal')">查看答案</n-button>
             <n-button :class="{ 'btn-loading': pendingAction === 'next' }" :disabled="!active || sending || pausing" :loading="pendingAction === 'next'" @click="act('next')">下一题</n-button>
-            <n-button v-if="activeRequest" type="warning" :disabled="activeRequest.signal.aborted" @click="activeRequest?.abort()">停止生成</n-button>
+            <n-button v-if="activeRequest" type="warning" :disabled="activeRequest.signal.aborted" @click="stopGenerating">停止生成</n-button>
             <n-button v-else type="primary" :class="{ 'btn-loading': pendingAction === 'send' }" :disabled="!session || paused || !draft.trim() || pausing" :loading="pendingAction === 'send'" @click="send()">发送</n-button>
           </div>
         </div>

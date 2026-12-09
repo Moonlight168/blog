@@ -6,9 +6,10 @@
     "node": ">=24.0.0"
   },
   "scripts": {
-    "dev": "node scripts/dev.ts",
+    "dev": "node scripts/sync-private.ts && node scripts/dev.ts",
     "build": "vite build",
     "start": "node server/index.ts",
+    "sync:private": "node scripts/sync-private.ts",
     "test": "node --test \"tests/**/*.test.ts\"",
     "typecheck": "vue-tsc --noEmit && tsc -p tsconfig.server.json",
     "backfill:history": "node scripts/backfill-history.ts",

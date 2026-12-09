@@ -9,7 +9,7 @@ import { config } from "../infra/config/index.ts";
 import { decorateCommits } from "../infra/git/subject.ts";
 import { requireRepo } from "../infra/git/repo.ts";
 import { setDirectory } from "../infra/config/env-dir.ts";
-import { editorAgent, isAllowedJob, isAllowedResume, readResume } from "../context.ts";
+import { editorAgent, documentRuns, documentRunResults, isAllowedJob, isAllowedResume, readResume } from "../context.ts";
 import {
   commitDocument, discardDocument, documentContentAt, documentHistory, documentWorkingDiff,
   listResumeGroups, listSelfIntros, readDocument, resolverOf, rollbackDocument, writeDocument,
@@ -31,6 +31,11 @@ export function kindOf(params: Record<string, string>): DocumentKind {
 
 function fileOf(body: any): string {
   return String(body.file ?? "");
+}
+
+/** 同一份文档同一时间只该有一轮改稿；状态查询与取消都按这个键找 */
+function runKeyOf(kind: DocumentKind, file: string): string {
+  return `${kind}:${file}`;
 }
 
 function contentOf(body: any, kind: DocumentKind): string {
@@ -260,13 +265,14 @@ const shared: Route[] = [
       };
 
       /**
-       * 点「停止」、关页面、断网 —— 三者在服务端都表现为响应关闭。
-       * 必须把它转成中断信号发给模型：模型此刻正在**直接改文件**，不管它的话
-       * 它会一直改到底，而这边早已不再等它，用户回来看到一份来路不明的稿子。
+       * 连接断开不再等于放弃这一轮：切后台、锁屏、切页面、网络抖一下都只是「人暂时不在」，
+       * 模型仍在服务端直接改文件，理应改完。稿件改到一半停住、用户回来看到半截，比多等几十秒更糟。
+       * 真正的「停止」走 /cancel，只有显式中断才 abort。
        */
+      const key = runKeyOf(kind, fileOf(body));
       const controller = new AbortController();
-      const abortOnDisconnect = () => { if (!response.writableEnded) controller.abort(); };
-      response.on("close", abortOnDisconnect);
+      documentRuns.set(key, controller);
+      documentRunResults.delete(key);
 
       /**
        * 模型在思考、调用工具时可能几十秒不吐一个字。手机网络（4G / 校园网 NAT）
@@ -277,22 +283,51 @@ const shared: Route[] = [
 
       try {
         const payload = await reviseFlow(kind, body, emit, controller.signal);
+        documentRunResults.set(key, {});
         if (streaming) {
-          if (!response.headersSent) response.writeHead(200, { "Content-Type": "application/x-ndjson; charset=utf-8", "Cache-Control": "no-store" });
-          response.end(`${JSON.stringify({ type: EVENT.result, data: payload })}\n`);
+          if (!response.destroyed) {
+            if (!response.headersSent) response.writeHead(200, { "Content-Type": "application/x-ndjson; charset=utf-8", "Cache-Control": "no-store" });
+            response.end(`${JSON.stringify({ type: EVENT.result, data: payload })}\n`);
+          }
           return;
         }
         return payload;
       } catch (error) {
-        // 客户端已经走了：连接没了，写什么都没人看，也没必要当成错误往上抛
-        if (controller.signal.aborted) return;
+        const aborted = controller.signal.aborted;
+        documentRunResults.set(key, { error: aborted ? "已停止" : (error as Error).message || "AI 处理失败" });
+        // 主动停止或客户端已经走了：连接没了，写什么都没人看，也没必要当成错误往上抛
+        if (aborted) return;
         if (!streaming) throw error;
-        if (!response.headersSent) response.writeHead(200, { "Content-Type": "application/x-ndjson; charset=utf-8", "Cache-Control": "no-store" });
-        response.end(`${JSON.stringify({ type: EVENT.error, error: (error as Error).message || "AI 处理失败" })}\n`);
+        if (!response.destroyed) {
+          if (!response.headersSent) response.writeHead(200, { "Content-Type": "application/x-ndjson; charset=utf-8", "Cache-Control": "no-store" });
+          response.end(`${JSON.stringify({ type: EVENT.error, error: (error as Error).message || "AI 处理失败" })}\n`);
+        }
       } finally {
         if (heartbeat) clearInterval(heartbeat);
-        response.off("close", abortOnDisconnect);
+        // 只有仍是自己那一轮才删：中途被新一轮接管时不要抹掉别人的登记
+        if (documentRuns.get(key) === controller) documentRuns.delete(key);
       }
+    },
+  },
+  {
+    /** 后台改稿状态：切后台 / 断网回来先问它，改完了再把盘上的内容读回来 */
+    method: "GET",
+    pattern: PATTERN.documentReviseStatus,
+    handler: ({ params, query }) => {
+      const key = runKeyOf(kindOf(params), String(query.get("file") ?? ""));
+      const result = documentRunResults.get(key);
+      return { running: documentRuns.has(key), finished: Boolean(result), error: result?.error };
+    },
+  },
+  {
+    /** 停止改稿：只中断服务端这一轮模型调用，稿件保留改到的部分 */
+    method: "POST",
+    pattern: PATTERN.documentCancel,
+    handler: ({ params, body }) => {
+      const key = runKeyOf(kindOf(params), fileOf(body));
+      const run = documentRuns.get(key);
+      run?.abort(new Error("已取消本次 AI 改稿"));
+      return { cancelled: Boolean(run) };
     },
   },
   {

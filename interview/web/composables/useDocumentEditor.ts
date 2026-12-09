@@ -99,6 +99,15 @@ export function useDocumentEditor({ kind, afterRestore, afterRevise, previewComm
     resetVersions(next.content);
     loadChat();
     followBackgroundRevise();
+    void followServerRevise(next.file);
+    // 载入历史对话默认停在最新一条，和面试对话保持一致
+    void nextTick(() => {
+      const box = chatBox.value;
+      if (!box) return;
+      box.scrollTo({ top: box.scrollHeight });
+      // 首屏字体/布局算完后高度还会变，再对一次，别停在半中间
+      window.setTimeout(() => box.scrollTo({ top: box.scrollHeight }), 60);
+    });
   }
 
   // ---- 边改边落盘 ----
@@ -351,7 +360,17 @@ export function useDocumentEditor({ kind, afterRestore, afterRevise, previewComm
 
   /** 中断这次改稿；没在改就什么都不做 */
   let reviseAbort: AbortController | null = null;
-  function abortRevise() { reviseAbort?.abort(); }
+  /**
+   * 先让服务端中断这一轮，再断本地的流 —— 反过来的话服务端不知道要停，
+   * 模型会继续改文件，这边却已经不再等它了。
+   */
+  async function abortRevise() {
+    const target = file.value;
+    if (!target) return;
+    try { await api(API.documentCancel(kind), { method: "POST", body: JSON.stringify({ file: target }) }); }
+    catch { /* 没在跑或已经结束，本地照断 */ }
+    reviseAbort?.abort();
+  }
   // 切走路由**不**中断改稿：模型往往是改到一半被打断的，半截稿子和丢失的回复
   // 比多等几十秒更糟。请求完成后会把结果写进 localStorage，回来能读到（见 backgroundRevising）。
 
@@ -382,6 +401,46 @@ export function useDocumentEditor({ kind, afterRestore, afterRevise, previewComm
     }
   }
 
+  const REVISE_POLL_INTERVAL_MS = 3_000;
+  const REVISE_POLL_ATTEMPTS = 40;
+  const sleep = (ms: number) => new Promise((resolve) => window.setTimeout(resolve, ms));
+
+  /**
+   * 等后台这一轮改稿结束。
+   *
+   * 连接断了不等于任务失败：服务端仍在改文件，改完会写结果。
+   * 返回 null 表示服务端根本没收到这一轮（没网 / 请求没出去），调用方按失败处理；
+   * 返回对象表示这一轮已经结束，error 是模型侧报的错（成功时为空）。
+   */
+  async function waitForBackgroundRevise(fileName: string): Promise<{ error?: string } | null> {
+    for (let attempt = 0; attempt < REVISE_POLL_ATTEMPTS; attempt += 1) {
+      const status = await api<{ running: boolean; finished: boolean; error?: string }>(
+        `${API.documentReviseStatus(kind)}?file=${encodeURIComponent(fileName)}`,
+      ).catch(() => null);
+      if (!status) { await sleep(REVISE_POLL_INTERVAL_MS); continue; }
+      if (status.finished) return { error: status.error };
+      if (!status.running) return null;
+      await sleep(REVISE_POLL_INTERVAL_MS);
+    }
+    return null;
+  }
+
+  /**
+   * 页面重开 / 刷新后，服务端可能还在改这份文档：等它改完把盘上的内容读回来。
+   * 只保证正文是最新的，不复述对话 —— 那条回复属于当时那个页面。
+   */
+  async function followServerRevise(fileName: string) {
+    if (!fileName || backgroundRevising.has(chatKey())) return;
+    const status = await api<{ running: boolean }>(
+      `${API.documentReviseStatus(kind)}?file=${encodeURIComponent(fileName)}`,
+    ).catch(() => null);
+    if (!status?.running) return;
+    const recovery = await waitForBackgroundRevise(fileName);
+    if (!recovery || file.value !== fileName) return;
+    await reloadAfterRevise();
+    try { await afterRevise?.(true); } catch { /* 预览刷新失败不影响内容 */ }
+  }
+
   async function revise(scope: ReviseScope = {}) {
     const ask = instruction.value.trim();
     if (!ask || revising.value) return;
@@ -391,6 +450,10 @@ export function useDocumentEditor({ kind, afterRestore, afterRevise, previewComm
     const requestedContent = content.value;
     // 请求结束后（哪怕组件已经销毁、watch 停了）要写回它对应的那份文件，先把 key 固定下来
     const requestKey = chatKey();
+    // 切后台时系统会掐断连接：记一下，失败后按「服务端还在改」处理
+    let hiddenDuringRequest = false;
+    const watchVisibility = () => { if (document.visibilityState === "hidden") hiddenDuringRequest = true; };
+    document.addEventListener("visibilitychange", watchVisibility);
     backgroundRevising.add(requestKey);
     revising.value = true;
     reviseProgress.value = "正在读文档…";
@@ -445,6 +508,23 @@ export function useDocumentEditor({ kind, afterRestore, afterRevise, previewComm
       // 「点停止」和「真的失败」都要走这里重新读盘：模型是**直接改文件**的，
       // 它可能在中断/报错之前已经改了一部分，而编辑器还停在旧文本上。
       const aborted = controller.signal.aborted;
+      // 切后台、锁屏、网络抖动：连接没了但服务端还在改，等它改完直接载入，不算失败。
+      // 真离线（navigator.onLine 为 false）不在这里等 —— 请求压根没发出去。
+      if (!aborted && (hiddenDuringRequest || navigator.onLine)) {
+        const recovery = await waitForBackgroundRevise(requestedFile);
+        if (recovery) {
+          const reloaded = file.value === requestedFile ? await reloadAfterRevise() : false;
+          if (file.value === requestedFile) {
+            const tail = reloaded ? "已保留改到的部分，不满意可「放弃改动」" : "";
+            chatLog.value.push(recovery.error
+              ? { role: "assistant", error: true, text: `${recovery.error}${tail ? `。${tail}` : ""}` }
+              : { role: "assistant", text: "连接中断，AI 已在后台改完，内容已载入" });
+            persistChat(requestKey);
+            try { await afterRevise?.(reloaded); } catch { /* 预览刷新失败不影响内容 */ }
+          }
+          return { changed: false, before };
+        }
+      }
       const reloaded = await reloadAfterRevise();
       // 失败提示只说两句：为什么失败、现在盘上是什么状态。不解释不道歉。
       const tail = reloaded ? "已保留改到的部分，不满意可「放弃改动」" : "";
@@ -453,6 +533,7 @@ export function useDocumentEditor({ kind, afterRestore, afterRevise, previewComm
         : { role: "assistant", error: true, text: `${(error as Error).message}${tail ? `。${tail}` : ""}` });
       return { changed: false, before };
     } finally {
+      document.removeEventListener("visibilitychange", watchVisibility);
       reviseAbort = null;
       // 两句一起赋值，Vue 会合并成一次渲染 —— 不会闪一个空气泡
       revising.value = false;

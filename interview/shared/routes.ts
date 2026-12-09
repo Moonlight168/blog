@@ -17,6 +17,10 @@ export const API = {
   documents: "/api/documents",
   document: (kind: DocumentKind) => `/api/documents/${kind}`,
   documentRevise: (kind: DocumentKind) => `/api/documents/${kind}/revise`,
+  /** 后台改稿状态：切后台 / 断网回来靠它判断服务端有没有改完 */
+  documentReviseStatus: (kind: DocumentKind) => `/api/documents/${kind}/revise/status`,
+  /** 停止生成：只中断服务端这一轮改稿 */
+  documentCancel: (kind: DocumentKind) => `/api/documents/${kind}/cancel`,
   documentResetChat: (kind: DocumentKind) => `/api/documents/${kind}/chat/reset`,
   documentPdf: (kind: DocumentKind) => `/api/documents/${kind}/pdf`,
   documentHistory: (kind: DocumentKind) => `/api/documents/${kind}/history`,
@@ -34,10 +38,16 @@ export const API = {
   interviewMessages: (id: string) => `/api/interviews/${id}/messages`,
   interviewPause: (id: string) => `/api/interviews/${id}/pause`,
   interviewResume: (id: string) => `/api/interviews/${id}/resume`,
+  /** 停止生成：中断服务端这一轮，不落库、不扣分 */
+  interviewCancel: (id: string) => `/api/interviews/${id}/cancel`,
   interviewDiscard: (id: string) => `/api/interviews/${id}/discard`,
   /** 逐题点评与归档链接。面试进行中的轮询用 interview(id)，不用这个。 */
   interviewReport: (id: string) => `/api/interviews/${id}/report`,
   interviewArchiveAnswer: (id: string, index: number) => `/api/interviews/${id}/answers/${index}/archive`,
+  /** 删除单题记录：只删本场历史，已归档的题库与答题历史不动 */
+  interviewAttemptDelete: (id: string, attemptId: number) => `/api/interviews/${id}/attempts/${attemptId}`,
+  /** 二次优化标准答案 / 追问回应：按用户输入的提示词重写 */
+  interviewOptimize: (id: string) => `/api/interviews/${id}/optimize`,
   realInterview: (id: string) => `/api/interviews/real/${id}`,
 
   // 题库与索引
@@ -59,6 +69,8 @@ export const API = {
 export const PATTERN = {
   document: "/api/documents/:kind",
   documentRevise: "/api/documents/:kind/revise",
+  documentReviseStatus: "/api/documents/:kind/revise/status",
+  documentCancel: "/api/documents/:kind/cancel",
   documentResetChat: "/api/documents/:kind/chat/reset",
   documentPdf: "/api/documents/:kind/pdf",
   documentHistory: "/api/documents/:kind/history",
@@ -71,8 +83,11 @@ export const PATTERN = {
   interviewMessages: "/api/interviews/:id/messages",
   interviewPause: "/api/interviews/:id/pause",
   interviewResume: "/api/interviews/:id/resume",
+  interviewCancel: "/api/interviews/:id/cancel",
   interviewDiscard: "/api/interviews/:id/discard",
   interviewReport: "/api/interviews/:id/report",
   interviewArchiveAnswer: "/api/interviews/:id/answers/:index/archive",
+  interviewAttemptDelete: "/api/interviews/:id/attempts/:attemptId",
+  interviewOptimize: "/api/interviews/:id/optimize",
   realInterview: "/api/interviews/real/:id",
 } as const;

@@ -61,6 +61,34 @@ test("未入库作答只保留目标章节，不生成虚假的知识库链接",
   assert.equal(report.archivedCount, 0);
 });
 
+test("直接查看答案的题不归档：不查题库、不计题数、不计入已归档", async (t) => {
+  DatabaseSync.statement = (sql) => {
+    if (sql.startsWith("SELECT * FROM sessions")) return { get: () => ({ id: "reveal-test", status: "completed" }) };
+    if (sql.includes("FROM attempts")) return { all: () => [{
+      id: 1, questionTitle: "什么是状态机？", questionId: "", sourcePath: "",
+      rawAnswer: "", evaluation: JSON.stringify({ score: null, comment: "直接查看答案，本题不计入评分", revealed: true }),
+      standardAnswer: "**锚点**：`状态定边界`", createdAt: "2026-01-01T00:00:03.000Z", revealed: 1,
+    }] };
+    // 查看答案的题不应再拿题库信息，走到这里说明还在按已归档处理
+    if (sql.includes("FROM questions")) throw new Error("查看答案的题不该查题库");
+    if (sql.includes("FROM messages")) return { all: () => [] };
+    throw new Error(`未预期的查询：${sql}`);
+  };
+  const base = await serveRoutes(t, routes);
+  const response = await fetch(base + API.interviewReport("reveal-test"));
+  assert.equal(response.status, 200);
+  const report = await response.json() as {
+    attempts: Array<{ knowledgeUrl: string | null; historyUrl: string | null; revealed: boolean }>;
+    questionCount: number; archivedCount: number; averageScore: number | null;
+  };
+  assert.equal(report.attempts[0].revealed, true);
+  assert.equal(report.attempts[0].knowledgeUrl, null);
+  assert.equal(report.attempts[0].historyUrl, null);
+  assert.equal(report.questionCount, 0);
+  assert.equal(report.archivedCount, 0);
+  assert.equal(report.averageScore, null);
+});
+
 test("追问挂在对应的题目下，但不计入评分与归档", async (t) => {
   DatabaseSync.statement = (sql) => {
     if (sql.startsWith("SELECT * FROM sessions")) return { get: () => ({ id: "followup-test", status: "completed" }) };
@@ -88,12 +116,55 @@ test("追问挂在对应的题目下，但不计入评分与归档", async (t) =
     averageScore: number | null; questionCount: number;
   };
   assert.deepEqual(report.attempts[0].followups, [{
+    id: 6,
     question: "幂等和可重复执行是一回事吗？",
     answer: "两者是包含关系。",
     createdAt: "2026-01-01T00:00:05.000Z",
   }]);
   assert.equal(report.averageScore, 80);
   assert.equal(report.questionCount, 1);
+});
+
+test("删除单题时连同该题的题目、回答、点评与追问一起删掉", async (t) => {
+  const message = (id: number, role: string, kind: string, content: string) => ({ id, role, kind, content, payload: null });
+  const messages = [
+    message(1, "assistant", "question", "第一题"),
+    message(2, "user", "text", "第一题的回答"),
+    message(3, "assistant", "evaluation", "第一题点评"),
+    message(4, "assistant", "answer", "第一题标准答案"),
+    message(5, "user", "text", "第一题的追问"),
+    message(6, "assistant", "followup", "第一题追问的回答"),
+    // 跳过、没作答的题：没有 answer 消息，也不产生 attempt
+    message(7, "assistant", "question", "跳过的题"),
+    message(8, "assistant", "question", "第二题"),
+    message(9, "user", "text", "第二题的回答"),
+    message(10, "assistant", "evaluation", "第二题点评"),
+    message(11, "assistant", "answer", "第二题标准答案"),
+  ];
+  const deletedMessages: number[] = [];
+  let deletedAttempt: number | null = null;
+  DatabaseSync.statement = (sql) => {
+    if (sql.startsWith("SELECT * FROM sessions")) return { get: () => ({ id: "delete-attempt-test", status: "completed" }) };
+    if (sql.startsWith("SELECT id FROM attempts")) return { all: () => [{ id: 5 }, { id: 9 }] };
+    if (sql.startsWith("DELETE FROM messages")) return { run: (id) => { deletedMessages.push(Number(id)); } };
+    if (sql.startsWith("DELETE FROM attempts")) return { run: (id) => { deletedAttempt = Number(id); } };
+    if (sql.includes("FROM messages")) return { all: () => messages };
+    throw new Error(`未预期的查询：${sql}`);
+  };
+  const base = await serveRoutes(t, routes);
+  const response = await fetch(base + API.interviewAttemptDelete("delete-attempt-test", 9), { method: "DELETE" });
+  const body = await response.text();
+  assert.equal(response.status, 200, body);
+  assert.equal(deletedAttempt, 9);
+  assert.deepEqual(deletedMessages, [8, 9, 10, 11], "删的是第二题整块，跳过的题和第一题不受影响");
+});
+
+test("停止生成：这一轮没在跑时也安全返回", async (t) => {
+  DatabaseSync.statement = () => { throw new Error("取消不该查数据库"); };
+  const base = await serveRoutes(t, routes);
+  const response = await fetch(base + API.interviewCancel("cancel-test"), { method: "POST" });
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { cancelled: false });
 });
 
 test("面试结束后不能再点下一题，接口直接拒绝", async (t) => {

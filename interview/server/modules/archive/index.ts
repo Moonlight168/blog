@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { buildQuestionBlock, dropSubBullets, slugify, splitLongBullets } from "./format.ts";
+import { buildQuestionBlock, dropSubBullets, normalizeAnchor, slugify, splitLongBullets } from "./format.ts";
 import { normalizeTitle } from "../question/text.ts";
 import type { Db } from "../../db/index.ts";
 import type { Evaluation, Session } from "../../../shared/types.ts";
@@ -202,7 +202,7 @@ async function writeQuestionBlock({ agent, knowledgeRoot, privateHistoryRoot, so
     return appendAtomically(sourceFile, `${frontmatter}${buildQuestionBlock({ title, answer, historyUrl, prose, allowStar })}`);
   };
   const strip = (message = "") => message.replace(/^题目不符合《面试宝典文章格式规范》：/, "");
-  let candidate = standardAnswer;
+  let candidate = normalizeAnchor(standardAnswer);
   let lastReason = "";
   let ok = false;
   const tryAppend = (answer: string): boolean => {
@@ -343,7 +343,7 @@ export function createArchive({ questionIndex, agent, knowledgeRoot, privateHist
       const inserted = db.prepare("INSERT INTO attempts(session_id,question_title,raw_answer,evaluation,created_at,attempt_key,standard_answer,question_id,source_path) VALUES(?,?,?,?,?,?,?,?,?)")
         .run(
           session.id, canonicalTitle, rawAnswer, JSON.stringify(evaluation), new Date().toISOString(), attemptKey,
-          question.standardAnswer ?? "", decision.kind === "existing" ? decisionId : "", sourceRelative,
+          normalizeAnchor(question.standardAnswer ?? ""), decision.kind === "existing" ? decisionId : "", sourceRelative,
         );
       attemptId = inserted.lastInsertRowid;
       await questionIndex.refresh();

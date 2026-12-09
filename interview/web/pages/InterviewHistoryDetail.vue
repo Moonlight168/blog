@@ -4,6 +4,7 @@ import { useRoute, useRouter } from "vue-router";
 import { NButton, NPopconfirm, NSpin, useMessage } from "naive-ui";
 import { api } from "../api";
 import { renderMarkdown } from "../lib/markdown";
+import OptimizeText from "../components/OptimizeText.vue";
 import { durationLabel, resumeLabel, statLabel, timeLabel, topicLabel } from "../lib/format";
 import type { Message, Session } from "../../shared/types.ts";
 import { API } from "../../shared/routes.ts";
@@ -13,6 +14,27 @@ const router = useRouter();
 const message = useMessage();
 const refilingId = ref<number | null>(null);
 const deleting = ref(false);
+/** 正在删的那道题，用来禁用按钮防重复点击 */
+const deletingAttemptId = ref<number | null>(null);
+/** 优化成功后重新拉一次报告，标准答案与追问都以服务端为准 */
+async function reloadReport() {
+  detail.value = await api(API.interviewReport(String(route.params.id)));
+}
+
+/** 删除单题：只删本场历史，已归档的题库与答题历史不受影响 */
+async function removeAttempt(attempt: Attempt) {
+  if (deletingAttemptId.value !== null) return;
+  const id = String(route.params.id);
+  deletingAttemptId.value = attempt.id;
+  try {
+    await api(API.interviewAttemptDelete(id, attempt.id), { method: "DELETE" });
+    // 重新拉一次报告，场均分、题数、已归档数都跟着服务端重算
+    detail.value = await api(API.interviewReport(id));
+    message.success("已删除这道题");
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : "删除失败");
+  } finally { deletingAttemptId.value = null; }
+}
 
 /** 删除本场历史记录：服务端只删这一场的 session/messages/attempts，已归档进知识库的题目不动 */
 async function removeSession() {
@@ -27,7 +49,7 @@ async function removeSession() {
   } finally { deleting.value = false; }
 }
 /** 追问不计分、不归档，但属于本场记录，挂在发生时的题目下回看 */
-interface FollowupExchange { question: string; answer: string; createdAt?: string }
+interface FollowupExchange { id?: number; question: string; answer: string; createdAt?: string }
 /** 总评是三行固定格式，breaks:true 让单换行也生效；html:false 已转义原始 HTML */
 interface Attempt {
   id: number; questionTitle: string; rawAnswer: string;
@@ -131,6 +153,16 @@ onMounted(async () => { try { detail.value = await api(API.interviewReport(Strin
                   <span class="attempt-unfiled">这题未进知识库</span>
                   <n-button size="tiny" :loading="refilingId === attempt.id" @click="refile(attempt)">再次归档</n-button>
                 </template>
+                <!-- 进行中的场次不给删：后续出题的上下文会对不上，结束后再删 -->
+                <n-popconfirm v-if="detail.session.status === 'completed'" @positive-click="removeAttempt(attempt)">
+                  <template #trigger>
+                    <n-button size="tiny" quaternary :disabled="deletingAttemptId === attempt.id" title="删除这道题的历史记录">删除</n-button>
+                  </template>
+                  <div class="confirm-body">
+                    <p>这道题的题目、我的回答、点评与追问将一起删除，无法恢复。</p>
+                    <p>已归档的题库与答题历史不受影响。</p>
+                  </div>
+                </n-popconfirm>
               </div>
             </div>
             <h3>{{ attempt.questionTitle }}</h3>
@@ -139,6 +171,12 @@ onMounted(async () => { try { detail.value = await api(API.interviewReport(Strin
                 <h4>标准答案</h4>
                 <!-- eslint-disable-next-line vue/no-v-html -- markdown-it 以 html:false 渲染，已转义原始 HTML -->
                 <div class="attempt-comment" v-html="renderMarkdown(attempt.standardAnswer)" />
+                <OptimizeText
+                  :session-id="String(route.params.id)"
+                  :attempt-id="attempt.id"
+                  placeholder="想怎么改？比如：再简洁一点、补一个例子、这句话不准确"
+                  @optimized="reloadReport"
+                />
               </div>
             </template>
             <div v-if="!attempt.revealed" class="reply-panel">
@@ -164,6 +202,13 @@ onMounted(async () => { try { detail.value = await api(API.interviewReport(Strin
                     <span class="message-label">面试官回应</span>
                     <!-- eslint-disable-next-line vue/no-v-html -- markdown-it 以 html:false 渲染，已转义原始 HTML -->
                     <div class="attempt-comment" v-html="renderMarkdown(item.answer)" />
+                    <OptimizeText
+                      v-if="item.id"
+                      :session-id="String(route.params.id)"
+                      :message-id="item.id"
+                      placeholder="想怎么改？比如：再简洁一点、换个说法"
+                      @optimized="reloadReport"
+                    />
                   </div>
                 </details>
               </div>

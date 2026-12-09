@@ -7,7 +7,7 @@ import test from "node:test";
 import { asRow, openDatabase, rowToSession, saveSession, type Db } from "../../../server/db/index.ts";
 import type { SessionRow } from "../../../shared/types.ts";
 import { makeSession } from "../../helpers/factories.ts";
-import { chapterFocuses, ensurePlan, focusPayload, planKey, resumeSlice, takeFocuses } from "../../../server/modules/interview/plan.ts";
+import { chapterFocuses, ensurePlan, focusPayload, planKey, resumeFocuses, resumeSlice, takeFocuses } from "../../../server/modules/interview/plan.ts";
 
 function makeDb(): Db {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "focus-"));
@@ -41,6 +41,20 @@ test("计划键：技能与项目两条进度线，简历深挖也不与具体�
   assert.notEqual(planKey(skill), planKey(project));
   const deepDive = { ...skill, jdPath: "" };
   assert.notEqual(planKey(deepDive), planKey(skill));
+});
+
+test("岗位提纲的阶段：英文 phase 原样保留，没写时按板块名兜底", async () => {
+  const agent = {
+    outlineResume: async () => ({
+      focuses: [
+        { label: "A", section: "知识点", phase: "basics" },
+        { label: "B", section: "看法", phase: "view" },
+        { label: "C", section: "实习经历" },
+      ],
+    }),
+  };
+  const focuses = await resumeFocuses(agent, JD_SESSION);
+  assert.deepEqual(focuses.map((item) => item.phase), ["basics", "view", "project"]);
 });
 
 test("章节模式的考点表来自题库标题，章节名排最前", () => {

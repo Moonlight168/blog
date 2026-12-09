@@ -5,6 +5,7 @@ import { api } from "../api";
 import { renderMarkdown } from "../lib/markdown";
 import { API } from "../../shared/routes.ts";
 import { useDocumentEditor, type Commit } from "../composables/useDocumentEditor";
+import ChatJumps from "../components/ChatJumps.vue";
 
 interface ResumeFile { file: string; name: string }
 interface Person { id: string; label: string; resumes: ResumeFile[] }
@@ -509,31 +510,34 @@ onMounted(async () => {
             <!-- 常驻显示、空了置灰：只在有对话时才冒出来的话，想清空的人反而找不到 -->
             <n-button size="tiny" quaternary :disabled="busy || !chatLog.length" @click="clearChatOpen = true">清空对话</n-button>
           </div>
-          <div ref="chatBox" class="re-chat">
-            <div v-if="!chatLog.length" class="si-chat-hint">
-              <p class="si-chat-hint-title">让它改，或者直接问它意见</p>
-              <ul class="si-chat-hint-list">
-                <li>实习那段压缩到两行</li>
-                <li>把 某审批系统 的技术栈补全</li>
-                <li>这段实习会不会写太长了？</li>
-                <li>几段经历里你觉得该突出哪个？</li>
-              </ul>
-              <p class="si-chat-hint-foot">要它改的，改完点「刷新预览」看效果；只是问它的话，它不会动你的简历。</p>
+          <div class="chat-jumps-shell">
+            <div ref="chatBox" class="re-chat">
+              <div v-if="!chatLog.length" class="si-chat-hint">
+                <p class="si-chat-hint-title">让它改，或者直接问它意见</p>
+                <ul class="si-chat-hint-list">
+                  <li>实习那段压缩到两行</li>
+                  <li>把 某审批系统 的技术栈补全</li>
+                  <li>这段实习会不会写太长了？</li>
+                  <li>几段经历里你觉得该突出哪个？</li>
+                </ul>
+                <p class="si-chat-hint-foot">要它改的，改完点「刷新预览」看效果；只是问它的话，它不会动你的简历。</p>
+              </div>
+              <div v-for="(entry, index) in chatLog" :key="index" class="si-chat-item" :class="entry.role">
+                <span class="si-chat-who">{{ entry.role === "user" ? "我" : "AI" }}</span>
+                <!-- 模型输出按 markdown 渲染；用户自己打的内容保持原文，免得被当成语法 -->
+                <!-- eslint-disable-next-line vue/no-v-html -- markdown-it 以 html:false 渲染，已转义原始 HTML -->
+                <div v-if="entry.role === 'assistant'" class="si-chat-text" v-html="renderMarkdown(entry.text)" />
+                <div v-else class="si-chat-text">{{ entry.text }}</div>
+              </div>
+              <!-- 改稿进度作为最后一条 AI 消息显示：先说「正在读文档…」，模型开始吐字后逐字变长。
+                   放在消息流里而不是输入框下面 —— 它本来就是 AI 这一轮说的话。 -->
+              <div v-if="revising" class="si-chat-item assistant si-chat-live">
+                <span class="si-chat-who">AI</span>
+                <!-- eslint-disable-next-line vue/no-v-html -- markdown-it 以 html:false 渲染，已转义原始 HTML -->
+                <div class="si-chat-text" v-html="renderMarkdown(reviseProgress)" />
+              </div>
             </div>
-            <div v-for="(entry, index) in chatLog" :key="index" class="si-chat-item" :class="entry.role">
-              <span class="si-chat-who">{{ entry.role === "user" ? "我" : "AI" }}</span>
-              <!-- 模型输出按 markdown 渲染；用户自己打的内容保持原文，免得被当成语法 -->
-              <!-- eslint-disable-next-line vue/no-v-html -- markdown-it 以 html:false 渲染，已转义原始 HTML -->
-              <div v-if="entry.role === 'assistant'" class="si-chat-text" v-html="renderMarkdown(entry.text)" />
-              <div v-else class="si-chat-text">{{ entry.text }}</div>
-            </div>
-            <!-- 改稿进度作为最后一条 AI 消息显示：先说「正在读文档…」，模型开始吐字后逐字变长。
-                 放在消息流里而不是输入框下面 —— 它本来就是 AI 这一轮说的话。 -->
-            <div v-if="revising" class="si-chat-item assistant si-chat-live">
-              <span class="si-chat-who">AI</span>
-              <!-- eslint-disable-next-line vue/no-v-html -- markdown-it 以 html:false 渲染，已转义原始 HTML -->
-              <div class="si-chat-text" v-html="renderMarkdown(reviseProgress)" />
-            </div>
+            <ChatJumps :target="chatBox" />
           </div>
           <div class="si-chat-box">
             <n-input

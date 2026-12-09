@@ -17,15 +17,20 @@ export function focusLabel(focus: string) {
   return focus === "project" ? "项目" : "技能";
 }
 
+/** 与 server/modules/interview/interviewer.ts 的 RESUME_DEEP_DIVE_NAME 保持一致 */
+const RESUME_DEEP_DIVE_NAME = "简历深挖";
+
 /**
  * 模拟面试的卡片标题：
- * 选了目标岗位 → 岗位定制 - 岗位名；没选（简历深挖）→ 简历深挖 - 方向。
+ * 选了目标岗位 → 岗位定制 - 岗位名；没选或选的就是「简历深挖」→ 简历深挖 - 方向。
  * 其他模式（技术面 / 编码 / 书面测评 / 人事）仍按知识分类拼。
  */
 export function sessionLabel(row: { series: string; chapterPath: string; mode?: string; jdPath?: string; resumeFocus?: string }) {
   if (row.mode !== "jd") return topicLabel(row.series, row.chapterPath);
   const job = jobLabel(row.jdPath ?? "");
-  return job ? `岗位定制 - ${job}` : `简历深挖 - ${focusLabel(row.resumeFocus ?? "skill")}`;
+  return job && job !== RESUME_DEEP_DIVE_NAME
+    ? `岗位定制 - ${job}`
+    : `简历深挖 - ${focusLabel(row.resumeFocus ?? "skill")}`;
 }
 
 /** …/resume/zhangsan/张三-Java后端.html → zhangsan-张三-Java后端（去掉文件后缀） */

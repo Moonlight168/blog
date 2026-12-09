@@ -7,18 +7,18 @@ import { API, PATTERN } from "../../shared/routes.ts";
 import { config } from "../infra/config/index.ts";
 import { isAllowedJob, isAllowedResume, readResume } from "../context.ts";
 import { EVENT } from "../../shared/events.ts";
-import { slugify } from "../modules/archive/format.ts";
+import { normalizeAnchor, slugify } from "../modules/archive/format.ts";
 import { normalizeTitle } from "../modules/question/text.ts";
 import { expired } from "../modules/interview/timer.ts";
 import { discardInterviewSession } from "../modules/interview/discard.ts";
 import { deleteAgentSession } from "../agent/session.ts";
 import { removeWorkspace, workspacePathOf } from "../agent/workspace.ts";
 import { advanceInterview, handleInterviewFollowup, handleInterviewMessage, revealAnswer } from "../modules/interview/flow.ts";
-import { followupsByAttempt } from "../modules/interview/transcript.ts";
+import { attemptMessageIds, followupsByAttempt } from "../modules/interview/transcript.ts";
 import { listRealInterviews, readRealInterview } from "../modules/interview/real.ts";
 import {
   HR_CHAPTER, HR_SERIES, agent, archive, attemptStats, averageScore,
-  db, focusPayload, messagesFor, persistTurn, piAgent, prepareGeneration, questionIndex,
+  db, focusPayload, interviewRuns, messagesFor, persistTurn, piAgent, prepareGeneration, questionCount, questionIndex,
   rowToSession, ruleSnapshot, sessionLocks, listAttempts,
 } from "../context.ts";
 
@@ -178,13 +178,17 @@ export default [
         db.prepare("SELECT id,question_title AS questionTitle,question_id AS questionId,source_path AS sourcePath,raw_answer AS rawAnswer,evaluation,standard_answer AS standardAnswer,created_at AS createdAt,revealed FROM attempts WHERE session_id=? ORDER BY id").all(session.id),
       )
         .map((row) => {
-          const question = row.questionId
+          const revealed = Number(row.revealed) === 1;
+          // 直接查看答案的题没作答，不算归档：不查题库，也就拿不到知识库 / 答题历史链接
+          const question = revealed ? null : row.questionId
             ? db.prepare("SELECT source_path,history_url FROM questions WHERE id=?").get(row.questionId)
             : db.prepare("SELECT source_path,history_url FROM questions WHERE normalized_title=?").get(normalizeTitle(String(row.questionTitle)));
           const sourcePath = String(question?.source_path ?? row.sourcePath ?? "") || null;
           return {
             ...row,
-            revealed: Number(row.revealed) === 1,
+            revealed,
+            // 历史记录里也统一成最初那版锚点写法（旧记录生成时可能漏了反引号）
+            standardAnswer: normalizeAnchor(String(row.standardAnswer ?? "")),
             evaluation: JSON.parse(String(row.evaluation)),
             historyUrl: question?.history_url ?? null,
             sourcePath,
@@ -198,8 +202,10 @@ export default [
       // 追问不评分、不归档，但属于本场记录；挂到它发生时的题目下，历史详情里按题折叠回看
       const followups = followupsByAttempt(messages, attemptRows.length);
       const attempts = attemptRows.map((attempt, index) => ({ ...attempt, followups: followups[index] }));
-      const titles = new Set(attempts.map((item) => item.questionTitle));
-      const archived = new Set(attempts.filter((item) => item.knowledgeUrl).map((item) => item.questionTitle));
+      // 查看答案的题没作答：不计题数、不算归档，与列表页 attemptStats 的口径保持一致
+      const answered = attempts.filter((item) => !item.revealed);
+      const titles = new Set(answered.map((item) => item.questionTitle));
+      const archived = new Set(answered.filter((item) => item.knowledgeUrl).map((item) => item.questionTitle));
       return {
         session,
         messages,
@@ -220,6 +226,8 @@ export default [
       const id = params.id;
       if (sessionLocks.has(id)) throw new HttpError(409, "当前会话正在处理上一条消息，请稍后重试");
       sessionLocks.add(id);
+      // 先建好中断句柄：校验阶段抛错时 finally 也要能引用到它
+      const requestController = new AbortController();
 
       let streamResponse = body.stream === true;
       try {
@@ -230,9 +238,9 @@ export default [
         // 结束后不能再出题或收尾，但可以继续追问（答疑不评分、不归档）
         if (session.status !== "active" && body.action) throw new HttpError(409, "面试已结束");
 
-        const requestController = new AbortController();
-        request.once("aborted", () => requestController.abort());
-        response.once("close", () => { if (!response.writableEnded) requestController.abort(); });
+        // 客户端断开（手机切后台、锁屏）不再中断这一轮：模型继续跑完并落库，
+        // 前端回到前台拉一次记录就能补上点评与答案。真正的「停止生成」走 /cancel。
+        interviewRuns.set(id, requestController);
         const emit = (event: unknown) => {
           if (!streamResponse || response.destroyed || response.writableEnded) return;
           if (!response.headersSent) response.writeHead(200, { "Content-Type": "application/x-ndjson; charset=utf-8", "Cache-Control": "no-store", Connection: "keep-alive" });
@@ -247,6 +255,8 @@ export default [
         // 只有「下一题」会出题；出题前把已问过的题和本轮考点挂到 session 上供提示词使用
         const wasExpired = expired(session);
         if (action === "next" && !wasExpired) await prepareGeneration(session, 1);
+        // 本场已出过多少题：问满上限时 advanceInterview 会直接收尾
+        const askedCount = questionCount(session.id);
         const result = wasExpired
           ? await advanceInterview({ session, ending: true, agent, listAttempts })
           : action === "reveal"
@@ -254,10 +264,10 @@ export default [
             : session.status !== "active"
               ? await handleInterviewFollowup({ session, text: content, piAgent, agent, onEvent: emit, signal: requestController.signal })
               : action
-                ? await advanceInterview({ session, ending: action === "end", agent, listAttempts })
+                ? await advanceInterview({ session, ending: action === "end", agent, listAttempts, questionCount: askedCount })
                 : await handleInterviewMessage({
                   session, text: content, piAgent, agent, archive, listAttempts,
-                  onEvent: emit, signal: requestController.signal,
+                  onEvent: emit, signal: requestController.signal, questionCount: askedCount,
                 });
 
         try {
@@ -272,19 +282,25 @@ export default [
         const payload = { session: result.session, messages: messagesFor(session.id) };
         emit({ type: EVENT.result, data: payload });
         if (streamResponse) {
-          if (!response.headersSent) response.writeHead(200, { "Content-Type": "application/x-ndjson; charset=utf-8", "Cache-Control": "no-store" });
-          response.end();
+          if (!response.destroyed) {
+            if (!response.headersSent) response.writeHead(200, { "Content-Type": "application/x-ndjson; charset=utf-8", "Cache-Control": "no-store" });
+            response.end();
+          }
           return { handled: true };
         }
         return payload;
       } catch (error) {
         if (streamResponse) {
-          if (!response.headersSent) response.writeHead(200, { "Content-Type": "application/x-ndjson; charset=utf-8", "Cache-Control": "no-store" });
-          response.end(`${JSON.stringify({ type: EVENT.error, error: (error as Error).message || "AI 处理失败" })}\n`);
+          if (!response.destroyed) {
+            if (!response.headersSent) response.writeHead(200, { "Content-Type": "application/x-ndjson; charset=utf-8", "Cache-Control": "no-store" });
+            response.end(`${JSON.stringify({ type: EVENT.error, error: (error as Error).message || "AI 处理失败" })}\n`);
+          }
           return { handled: true };
         }
         throw error;
       } finally {
+        // 只有仍是自己那双才删：并发被拒的请求不该把别人的登记抹掉
+        if (interviewRuns.get(id) === requestController) interviewRuns.delete(id);
         sessionLocks.delete(id);
       }
     },
@@ -299,6 +315,16 @@ export default [
     method: "POST",
     pattern: PATTERN.interviewResume,
     handler: ({ params }) => setPaused(params.id, true),
+  },
+  {
+    /** 停止生成：中断正在跑的这一轮模型调用，这一轮不落库、不扣分 */
+    method: "POST",
+    pattern: PATTERN.interviewCancel,
+    handler: ({ params }) => {
+      const run = interviewRuns.get(params.id);
+      run?.abort(new Error("已取消本次 AI 处理"));
+      return { cancelled: Boolean(run) };
+    },
   },
   {
     /** 结束面试时选择「不保存」：丢弃这场会话记录（题目与回答已归档，不受影响） */
@@ -323,7 +349,100 @@ export default [
       }
     },
   },
+  {
+    /**
+     * 删除单题记录：连同这道题的题目、我的回答、点评、标准答案与追问一起删。
+     * 已归档进知识库的题目与私有答题记录不动，和「删除本场记录」的口径一致。
+     */
+    method: "DELETE",
+    pattern: PATTERN.interviewAttemptDelete,
+    handler: ({ params }) => {
+      const session = requireSession(params.id);
+      // 进行中的场次删单题会让后续出题的上下文对不上，结束后再删
+      if (session.status === "active") throw new HttpError(409, "面试进行中，结束后才能删除单题记录");
+      const attemptId = Number(params.attemptId);
+      const attemptIds = asRows<{ id: number }>(db.prepare("SELECT id FROM attempts WHERE session_id=? ORDER BY id").all(session.id))
+        .map((row) => Number(row.id));
+      const attemptIndex = attemptIds.indexOf(attemptId);
+      if (attemptIndex < 0) throw new HttpError(404, "作答记录不存在");
+      // 消息按题块清掉，后面的追问才不会因为少了一条记录而错位挂到别的题上
+      const messageIds = attemptMessageIds(messagesFor(session.id), attemptIds.length, attemptIndex);
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        for (const id of messageIds) db.prepare("DELETE FROM messages WHERE id=?").run(id);
+        db.prepare("DELETE FROM attempts WHERE id=?").run(attemptId);
+        db.exec("COMMIT");
+      } catch (error) {
+        db.exec("ROLLBACK");
+        throw error;
+      }
+      return { deleted: true };
+    },
+  },
+  {
+    /**
+     * 二次优化：按用户输入的提示词重写某条标准答案或追问回应。
+     * 历史详情按 attemptId 定位；聊天里按 messageId 定位。只改本场记录，不动已归档题库。
+     */
+    method: "POST",
+    pattern: PATTERN.interviewOptimize,
+    handler: async ({ params, body }) => {
+      const session = requireSession(params.id);
+      const instruction = String(body.instruction ?? "").trim();
+      if (!instruction) throw new HttpError(400, "请先写清楚想怎么优化");
+      if (instruction.length > 500) throw new HttpError(400, "优化要求请控制在 500 字以内");
+
+      const attemptId = Number(body.attemptId ?? 0);
+      if (attemptId) {
+        const row = db.prepare("SELECT id,question_title AS title,raw_answer AS rawAnswer,standard_answer AS standardAnswer FROM attempts WHERE id=? AND session_id=?")
+          .get(attemptId, session.id) as any;
+        if (!row) throw new HttpError(404, "作答记录不存在");
+        const before = String(row.standardAnswer ?? "");
+        const content = await agent.optimizeAnswer({
+          title: String(row.title ?? ""), answer: before, rawAnswer: String(row.rawAnswer ?? ""), instruction,
+        });
+        db.prepare("UPDATE attempts SET standard_answer=? WHERE id=?").run(content, row.id);
+        // 聊天里当时看到的那条答案跟着改，避免同一场前后两个版本
+        const message = db.prepare("SELECT id FROM messages WHERE session_id=? AND kind='answer' AND content=? ORDER BY id DESC LIMIT 1")
+          .get(session.id, before) as any;
+        if (message) db.prepare("UPDATE messages SET content=? WHERE id=?").run(content, message.id);
+        return { content };
+      }
+
+      const messageId = Number(body.messageId ?? 0);
+      const message = messageId
+        ? db.prepare("SELECT id,kind,content FROM messages WHERE id=? AND session_id=?").get(messageId, session.id) as any
+        : null;
+      if (!message) throw new HttpError(404, "要优化的内容不存在");
+      if (message.kind === "followup") {
+        const question = db.prepare("SELECT content FROM messages WHERE session_id=? AND id<? AND role='user' ORDER BY id DESC LIMIT 1")
+          .get(session.id, message.id) as any;
+        const content = await agent.optimizeFollowup({
+          question: String(question?.content ?? ""), answer: String(message.content), instruction,
+        });
+        db.prepare("UPDATE messages SET content=? WHERE id=?").run(content, message.id);
+        return { content };
+      }
+      if (message.kind === "answer") {
+        const before = String(message.content);
+        const content = await agent.optimizeAnswer({
+          title: questionBeforeMessage(message.id, session.id), answer: before, instruction,
+        });
+        db.prepare("UPDATE messages SET content=? WHERE id=?").run(content, message.id);
+        db.prepare("UPDATE attempts SET standard_answer=? WHERE session_id=? AND standard_answer=?").run(content, session.id, before);
+        return { content };
+      }
+      throw new HttpError(400, "这条消息不支持二次优化");
+    },
+  },
 ] as Route[];
+
+/** 这条回答消息对应哪道题：往上找最近的一条 question 消息 */
+function questionBeforeMessage(messageId: number, sessionId: string): string {
+  const row = db.prepare("SELECT content FROM messages WHERE session_id=? AND id<? AND kind='question' ORDER BY id DESC LIMIT 1")
+    .get(sessionId, messageId) as any;
+  return String(row?.content ?? "");
+}
 
 function setPaused(id: string, resume: boolean) {
   // 有消息正在处理时不能改状态：那条消息结束时会把旧快照写回，暂停会被覆盖掉

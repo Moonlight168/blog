@@ -9,6 +9,18 @@ import { config } from "../../server/infra/config/index.ts";
 
 const { default: routes } = await import("../../server/api/documents.ts");
 
+test("改稿状态与停止接口：没在跑时安全返回", async (t) => {
+  const base = await serveRoutes(t, routes);
+  const status = await fetch(`${base}${API.documentReviseStatus("self-intro")}?file=intro.md`);
+  assert.equal(status.status, 200);
+  assert.deepEqual(await status.json(), { running: false, finished: false });
+  const cancel = await fetch(`${base}${API.documentCancel("self-intro")}`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ file: "intro.md" }),
+  });
+  assert.equal(cancel.status, 200);
+  assert.deepEqual(await cancel.json(), { cancelled: false });
+});
+
 test("重置对话 HTTP 入口解析目标文件且不修改稿件", async (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "document-chat-reset-"));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));

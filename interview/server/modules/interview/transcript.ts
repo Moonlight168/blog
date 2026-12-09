@@ -2,6 +2,8 @@ import type { Message } from "../../../shared/types.ts";
 
 /** 一轮追问：候选人的问题 + 面试官的回应，都不计分、不进答题历史。 */
 export interface FollowupExchange {
+  /** 回应那条消息的 id：二次优化时按它定位 */
+  id?: number;
   question: string;
   answer: string;
   createdAt?: string;
@@ -33,6 +35,7 @@ export function followupsByAttempt(messages: Message[], attemptCount: number): F
     if (message.role !== "assistant" || message.kind !== "followup" || !pendingQuestion) continue;
     if (questionIndex < 0) continue;
     byQuestion[questionIndex].push({
+      id: message.id,
       question: pendingQuestion.content,
       answer: message.content,
       createdAt: message.createdAt,
@@ -53,4 +56,29 @@ export function followupsByAttempt(messages: Message[], attemptCount: number): F
     answerCount += 1;
   }
   return groups;
+}
+
+/**
+ * 一条作答记录对应的整段对话消息 id：题目、我的回答、点评 / 提示、标准答案，
+ * 以及挂在这道题下的追问。
+ *
+ * 落库顺序固定是「question → … → answer」；跳过的题没有 answer 消息、也不产生 attempt，
+ * 所以 attempts 与「带标准答案的题块」同序。数量对不上说明历史已经错位，
+ * 这时返回空数组 —— 宁可只删记录，也不猜着删掉别的题的消息。
+ */
+export function attemptMessageIds(messages: Message[], attemptCount: number, attemptIndex: number): number[] {
+  const blocks: Array<{ ids: number[]; answered: boolean }> = [];
+  let current: { ids: number[]; answered: boolean } | null = null;
+  for (const message of messages) {
+    if (message.role === "assistant" && message.kind === "question") {
+      current = { ids: [], answered: false };
+      blocks.push(current);
+    }
+    if (!current) continue;
+    if (message.id !== undefined) current.ids.push(message.id);
+    if (message.role === "assistant" && message.kind === "answer") current.answered = true;
+  }
+  const answered = blocks.filter((block) => block.answered);
+  if (answered.length !== attemptCount) return [];
+  return answered[attemptIndex]?.ids ?? [];
 }
