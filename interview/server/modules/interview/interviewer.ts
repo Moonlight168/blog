@@ -445,7 +445,8 @@ export class InterviewAgent {
       + `只返回 JSON：{"focuses":[{"section":"板块名","anchor":"段落关键词","label":"考点名","intent":"考察意图"}]}，最多 18 条。`,
       `简历：\n${session.resumeExcerpt}\n`,
       STABLE_TEMPERATURE,
-      { operation: "outline", maxTokens: 1_500 },
+      // 推理型模型会先把预算花在思考上：给 1500 时正文为空、JSON 解析失败（实测考点计划一直生不出来）
+      { operation: "outline", maxTokens: 4_000 },
     );
   }
 
@@ -471,7 +472,8 @@ export class InterviewAgent {
       + `只返回 JSON：{"focuses":[{"phase":"basics","section":"基础知识","anchor":"","label":"考点名","intent":"考察意图"}]}，最多 18 条。`,
       `简历：\n${session.resumeExcerpt}\n目标岗位 JD：\n${session.jdExcerpt}\n`,
       STABLE_TEMPERATURE,
-      { operation: "outline", maxTokens: 1_500 },
+      // 同上：推理型模型思考会吃掉预算，给少了正文为空
+      { operation: "outline", maxTokens: 4_000 },
     );
   }
 
