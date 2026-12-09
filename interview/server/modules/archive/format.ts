@@ -11,6 +11,26 @@ export const MAX_MAIN_UNITS = 30;
 export const ANCHOR_LINE = /^\*\*锚点\*\*：`[^`]+`$/u;
 
 /**
+ * 锚点行统一成「加粗锚点 + 中文冒号 + 反引号包住一行口诀」。
+ *
+ * 模型常把反引号当成可选的排版丢掉（实测近期一批生成的锚点都漏了），
+ * 到了归档校验又会被打回重写；与其靠提示词自觉，不如在代码里补回来。
+ * 只动第一行、只认「锚点：…」形状，原文没有锚点的答案原样返回。
+ */
+export function normalizeAnchor(answer: string): string {
+  const text = String(answer ?? "");
+  const lines = text.replace(/\r\n?/gu, "\n").split("\n");
+  const index = lines.findIndex((line) => line.trim());
+  if (index < 0) return text;
+  const matched = lines[index].trim().match(/^(?:\*\*)?(?:记忆)?锚点(?:\*\*)?\s*[：:]\s*(.+)$/u);
+  if (!matched) return text;
+  const phrase = matched[1].trim().replace(/`/gu, "").trim();
+  if (!phrase) return text;
+  lines[index] = `**锚点**：\`${phrase}\``;
+  return lines.join("\n");
+}
+
+/**
  * 视觉宽度当量：非 ASCII（汉字、全角标点、箭头等）算 1，ASCII 算 0.5，空格与反引号不计。
  * 不能直接用 String.length——那会把 retry_count 这类标识符按每个字母 1 字算，
  * 视觉上 12 个汉字宽的东西被记成 24 字，技术题的主句会被大面积误判。

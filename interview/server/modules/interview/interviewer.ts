@@ -1,5 +1,5 @@
 import { apiUrl } from "../../infra/config/index.ts";
-import { MAX_PROSE_LINES } from "../archive/format.ts";
+import { MAX_PROSE_LINES, normalizeAnchor } from "../archive/format.ts";
 import { friendlyNetworkError, httpStatusHint } from "../../infra/network.ts";
 import type { ServiceConfig } from "../../infra/config/index.ts";
 import type { Focus, Session, SessionWithFocus, TopicSeries } from "../../../shared/types.ts";
@@ -284,6 +284,8 @@ export class InterviewAgent {
     for (let attempt = 1; attempt <= 2; attempt += 1) {
       const result = await this.#json(system, user, CREATIVE_TEMPERATURE, { operation: "question_hr", maxTokens: 1_800 });
       result.standardAnswer = result.standardAnswer ?? result.standard_answer;
+      // 模型不一定保留反引号，代码里统一成最初那版锚点写法
+      result.standardAnswer = normalizeAnchor(String(result.standardAnswer ?? ""));
       const broken = !result.title?.match(/[？?]$/u) || !result.standardAnswer ? "模型生成的题目结构不完整" : "";
       if (!broken) return result;
       if (attempt === 2) throw new Error(broken);
@@ -388,6 +390,8 @@ export class InterviewAgent {
     for (let attempt = 1; attempt <= 2; attempt += 1) {
       const result = await this.#json(system, user, CREATIVE_TEMPERATURE, { operation: "question", maxTokens: 1_800 });
       result.standardAnswer = result.standardAnswer ?? result.standard_answer;
+      // 模型不一定保留反引号，代码里统一成最初那版锚点写法
+      result.standardAnswer = normalizeAnchor(String(result.standardAnswer ?? ""));
       const broken = !result.title?.match(/[？?]$/u) || !result.standardAnswer
         ? "模型生成的题目结构不完整"
         : (openMode && !String(result.topic ?? "").trim() ? "模型没有给出这道题归属的章节" : "");
@@ -451,7 +455,10 @@ export class InterviewAgent {
       if (!question || ["title", "prompt", "standardAnswer"].some((key) => typeof question[key] !== "string" || !question[key].trim())) {
         throw new Error("试卷题目缺少标题、题干或标准答案");
       }
-      if (openChapter && (typeof question.topic !== "string" || !question.topic.trim())) throw new Error("试卷题目缺少章节归属 topic");
+      if (openChapter && (typeof question.topic !== "string" || !question.topic.trim())) {
+        throw new Error("试卷题目缺少章节归属 topic");
+      }
+      question.standardAnswer = normalizeAnchor(String(question.standardAnswer));
     }
     return result.questions;
   }
@@ -484,7 +491,7 @@ export class InterviewAgent {
       CREATIVE_TEMPERATURE,
       { operation: "answer_reformat", maxTokens: 1_800 },
     );
-    return String(result.standardAnswer ?? "");
+    return normalizeAnchor(String(result.standardAnswer ?? ""));
   }
 
   /** 回填历史记录：把点评压成「结论 + 最多 2 条改进」，分数不变 */
@@ -550,7 +557,7 @@ export class InterviewAgent {
       STABLE_TEMPERATURE,
       { operation: "answer_memory", maxTokens: 9_000 },
     );
-    return String(result.standardAnswer ?? "").trim() || standardAnswer;
+    return normalizeAnchor(String(result.standardAnswer ?? "").trim()) || standardAnswer;
   }
 
   async matchChapter({ topic, series, chapters = [] }: {

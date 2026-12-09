@@ -7,7 +7,7 @@ import { API, PATTERN } from "../../shared/routes.ts";
 import { config } from "../infra/config/index.ts";
 import { isAllowedJob, isAllowedResume, readResume } from "../context.ts";
 import { EVENT } from "../../shared/events.ts";
-import { slugify } from "../modules/archive/format.ts";
+import { normalizeAnchor, slugify } from "../modules/archive/format.ts";
 import { normalizeTitle } from "../modules/question/text.ts";
 import { expired } from "../modules/interview/timer.ts";
 import { discardInterviewSession } from "../modules/interview/discard.ts";
@@ -187,6 +187,8 @@ export default [
           return {
             ...row,
             revealed,
+            // 历史记录里也统一成最初那版锚点写法（旧记录生成时可能漏了反引号）
+            standardAnswer: normalizeAnchor(String(row.standardAnswer ?? "")),
             evaluation: JSON.parse(String(row.evaluation)),
             historyUrl: question?.history_url ?? null,
             sourcePath,

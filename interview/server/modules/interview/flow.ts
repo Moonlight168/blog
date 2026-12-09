@@ -1,5 +1,6 @@
 import { focusPayload } from "./plan.ts";
 import { expired } from "./timer.ts";
+import { normalizeAnchor } from "../archive/format.ts";
 import { EVENT } from "../../../shared/events.ts";
 import type { Message, Session } from "../../../shared/types.ts";
 
@@ -137,7 +138,7 @@ export function revealAnswer({ session, db }: { session: Session; db: any }): Tu
       .run(
         session.id, title, "",
         JSON.stringify({ score: null, comment: "直接查看答案，本题不计入评分", revealed: true }),
-        new Date().toISOString(), null, String(question.standardAnswer ?? ""), "", "",
+        new Date().toISOString(), null, normalizeAnchor(String(question.standardAnswer ?? "")), "", "",
       );
   }
   (question as any).revealed = true;

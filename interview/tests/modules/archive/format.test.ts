@@ -4,12 +4,24 @@ import test from "node:test";
 import {
   buildQuestionBlock,
   dropSubBullets,
+  normalizeAnchor,
   parseQuestions,
   splitLongBullets,
   validateQuestionBlock,
   widthUnits,
 } from "../../../server/modules/archive/format.ts";
 import { mergeHistory } from "../../../server/modules/archive/index.ts";
+
+test("锚点行统一成最初那版：加粗锚点 + 反引号包住口诀", () => {
+  const body = "\n1. **要点**：短句";
+  // 模型漏反引号
+  assert.equal(normalizeAnchor(`**锚点**：数组+链表+红黑树${body}`), `**锚点**：\`数组+链表+红黑树\`${body}`);
+  // 前缀写成「记忆锚点」也收敛回统一写法
+  assert.equal(normalizeAnchor(`**记忆锚点**：\`数组+链表+红黑树\`${body}`), `**锚点**：\`数组+链表+红黑树\`${body}`);
+  // 没有锚点行时原样返回
+  const plain = `1. **要点**：短句`;
+  assert.equal(normalizeAnchor(plain), plain);
+});
 
 test("parses H2 questions and omits the answer-history link from the answer", () => {
   const source = `# Topic\n\n## 什么是状态机？\n\n1. **定义**：状态驱动流程\n\n→ [回答历史](/private/series/答题历史/Java/topic-答题记录.md#什么是状态机)\n\n---\n`;
