@@ -53,6 +53,17 @@ export const sessionLocks = new Set<string>();
  */
 export const interviewRuns = new Map<string, AbortController>();
 
+/**
+ * 正在改的文档（按「类型:文件名」）。
+ *
+ * 和面试那一轮同理：手机切后台、锁屏、切页面都不该让改到一半的稿子停下。
+ * 前端回来先查状态，等服务端改完再把盘上的内容读回来。
+ */
+export const documentRuns = new Map<string, AbortController>();
+
+/** 每份文档最近一次改稿的结果（只在没在跑时读）：「改了」还是「失败了、错在哪」 */
+export const documentRunResults = new Map<string, { error?: string }>();
+
 let archiveTail: Promise<void> = Promise.resolve();
 
 async function acquireArchiveLock(): Promise<() => void> {

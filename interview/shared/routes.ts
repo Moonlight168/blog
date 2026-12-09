@@ -17,6 +17,10 @@ export const API = {
   documents: "/api/documents",
   document: (kind: DocumentKind) => `/api/documents/${kind}`,
   documentRevise: (kind: DocumentKind) => `/api/documents/${kind}/revise`,
+  /** 后台改稿状态：切后台 / 断网回来靠它判断服务端有没有改完 */
+  documentReviseStatus: (kind: DocumentKind) => `/api/documents/${kind}/revise/status`,
+  /** 停止生成：只中断服务端这一轮改稿 */
+  documentCancel: (kind: DocumentKind) => `/api/documents/${kind}/cancel`,
   documentResetChat: (kind: DocumentKind) => `/api/documents/${kind}/chat/reset`,
   documentPdf: (kind: DocumentKind) => `/api/documents/${kind}/pdf`,
   documentHistory: (kind: DocumentKind) => `/api/documents/${kind}/history`,
@@ -63,6 +67,8 @@ export const API = {
 export const PATTERN = {
   document: "/api/documents/:kind",
   documentRevise: "/api/documents/:kind/revise",
+  documentReviseStatus: "/api/documents/:kind/revise/status",
+  documentCancel: "/api/documents/:kind/cancel",
   documentResetChat: "/api/documents/:kind/chat/reset",
   documentPdf: "/api/documents/:kind/pdf",
   documentHistory: "/api/documents/:kind/history",
