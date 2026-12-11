@@ -407,10 +407,10 @@ const resumeOnly: Route[] = [
     pattern: PATTERN.documentDownload,
     raw: true,
     handler: async ({ body, response }) => {
+      // 文件只用来拿默认文件名和定位图片；找不到也不该拦住下载
       const file = resolverOf("resume").resolve(config.resumeDir, fileOf(body));
-      if (!file) throw new HttpError(400, "没有这份简历");
       const bytes = await renderResumePdf(body);
-      const name = pdfFileName(body.name, file.name);
+      const name = pdfFileName(body.name, file?.name ?? "简历");
       // 文件名可能带中文：filename* 给现代浏览器，filename 用 ASCII 兜底
       const fallback = name.replace(/[^\x20-\x7E]/g, "_").replace(/"/g, "'");
       response.writeHead(200, {
