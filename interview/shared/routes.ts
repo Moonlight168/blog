@@ -23,6 +23,8 @@ export const API = {
   documentCancel: (kind: DocumentKind) => `/api/documents/${kind}/cancel`,
   documentResetChat: (kind: DocumentKind) => `/api/documents/${kind}/chat/reset`,
   documentPdf: (kind: DocumentKind) => `/api/documents/${kind}/pdf`,
+  /** 手机端导出：回 PDF 附件交给浏览器下载 */
+  documentDownload: (kind: DocumentKind) => `/api/documents/${kind}/download`,
   documentHistory: (kind: DocumentKind) => `/api/documents/${kind}/history`,
   documentRollback: (kind: DocumentKind) => `/api/documents/${kind}/rollback`,
   documentDiscard: (kind: DocumentKind) => `/api/documents/${kind}/discard`,
@@ -73,6 +75,7 @@ export const PATTERN = {
   documentCancel: "/api/documents/:kind/cancel",
   documentResetChat: "/api/documents/:kind/chat/reset",
   documentPdf: "/api/documents/:kind/pdf",
+  documentDownload: "/api/documents/:kind/download",
   documentHistory: "/api/documents/:kind/history",
   documentRollback: "/api/documents/:kind/rollback",
   documentDiscard: "/api/documents/:kind/discard",

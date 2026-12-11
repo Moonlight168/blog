@@ -393,19 +393,33 @@ const resumeOnly: Route[] = [
     pattern: PATTERN.documentPdf,
     raw: true,
     handler: async ({ body, response }) => {
-      const html = String(body.html ?? "");
-      if (!html.trim()) throw new HttpError(400, "简历内容不能为空");
-      const out = path.join(os.tmpdir(), `resume-preview-${process.pid}-${Date.now()}.pdf`);
-      // 预览的是编辑器里还没保存的 HTML，但图片仍在简历目录里，得靠这份文件定位基准目录
-      const source = resolverOf("resume").resolve(config.resumeDir, fileOf(body));
-      try {
-        await htmlToPdf({ browser: config.browserPath, html, outPath: out, sourceFile: source?.path });
-        const bytes = fs.readFileSync(out);
-        response.writeHead(200, { "Content-Type": "application/pdf", "Content-Length": bytes.length, "Cache-Control": "no-store" });
-        response.end(bytes);
-      } finally {
-        fs.rmSync(out, { force: true });
-      }
+      const bytes = await renderResumePdf(body);
+      response.writeHead(200, { "Content-Type": "application/pdf", "Content-Length": bytes.length, "Cache-Control": "no-store" });
+      response.end(bytes);
+    },
+  },
+  {
+    /**
+     * 手机端下载：直接回 PDF 附件，交给浏览器的下载管理。
+     * 手机上没法把文件写进「导出目录」，也不需要，浏览器自己会落到下载目录。
+     */
+    method: "POST",
+    pattern: PATTERN.documentDownload,
+    raw: true,
+    handler: async ({ body, response }) => {
+      const file = resolverOf("resume").resolve(config.resumeDir, fileOf(body));
+      if (!file) throw new HttpError(400, "没有这份简历");
+      const bytes = await renderResumePdf(body);
+      const name = pdfFileName(body.name, file.name);
+      // 文件名可能带中文：filename* 给现代浏览器，filename 用 ASCII 兜底
+      const fallback = name.replace(/[^\x20-\x7E]/g, "_").replace(/"/g, "'");
+      response.writeHead(200, {
+        "Content-Type": "application/pdf",
+        "Content-Length": bytes.length,
+        "Content-Disposition": `attachment; filename="${fallback}"; filename*=UTF-8''${encodeURIComponent(name)}`,
+        "Cache-Control": "no-store",
+      });
+      response.end(bytes);
     },
   },
   {
@@ -432,3 +446,18 @@ const resumeOnly: Route[] = [
 ];
 
 export default [...shared, ...resumeOnly] as Route[];
+
+/** 预览与下载共用一次排版：把编辑器里的 HTML 渲染成 PDF 字节，临时文件读完即删 */
+async function renderResumePdf(body: any): Promise<Buffer> {
+  const html = String(body.html ?? "");
+  if (!html.trim()) throw new HttpError(400, "简历内容不能为空");
+  const out = path.join(os.tmpdir(), `resume-preview-${process.pid}-${Date.now()}.pdf`);
+  // 渲染的是编辑器里还没保存的 HTML，但图片仍在简历目录里，得靠这份文件定位基准目录
+  const source = resolverOf("resume").resolve(config.resumeDir, fileOf(body));
+  try {
+    await htmlToPdf({ browser: config.browserPath, html, outPath: out, sourceFile: source?.path });
+    return fs.readFileSync(out);
+  } finally {
+    fs.rmSync(out, { force: true });
+  }
+}

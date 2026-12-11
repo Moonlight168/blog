@@ -302,10 +302,46 @@ async function saveExportDir() {
   }
 }
 
+/** 手机端导出：PDF 交给浏览器下载管理，不再往服务器的导出目录里写 */
+async function downloadPdf(wanted: string) {
+  const response = await fetch(API.documentDownload("resume"), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ file: file.value, html: html.value, name: wanted }),
+  });
+  if (!response.ok) {
+    const detail = await response.json().catch(() => ({ error: `HTTP ${response.status}` }));
+    throw new Error(detail.error || `导出失败（HTTP ${response.status}）`);
+  }
+  const blob = await response.blob();
+  // 文件名从响应头取（服务端已按简历名兜底并编码），取不到就自己拼
+  const disposition = response.headers.get("Content-Disposition") ?? "";
+  const encoded = /filename\*=UTF-8''([^;]+)/i.exec(disposition)?.[1];
+  const fileName = encoded ? decodeURIComponent(encoded) : `${wanted || name.value}.pdf`;
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = fileName;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  // 浏览器是异步读 blob 的，晚一点再释放
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
 async function doExport(nameOverride?: string) {
   const wanted = nameOverride ?? exportName.value;
   exporting.value = true;
   try {
+    if (narrow.value) {
+      await downloadPdf(wanted);
+      exportOpen.value = false;
+      exportName.value = (wanted || name.value).replace(/\.pdf$/i, "");
+      lastExportName.value = exportName.value;
+      localStorage.setItem(EXPORT_NAME_KEY, exportName.value);
+      toast.success("已交给浏览器下载，可在通知栏或下载列表查看");
+      return;
+    }
     const data = await api<{ path: string; name: string; bytes: number }>(API.documentExport("resume"), {
       method: "POST",
       body: JSON.stringify({ file: file.value, html: html.value, name: wanted }),
@@ -476,7 +512,7 @@ onMounted(async () => {
         <n-button size="small" @click="openHistory">历史</n-button>
         <n-button size="small" type="primary" :loading="saving" :disabled="busy || !uncommitted" @click="save">保存</n-button>
         <n-button size="small" :loading="discarding" :disabled="busy || !uncommitted" @click="discard">放弃改动</n-button>
-        <n-button size="small" :loading="exporting" :disabled="busy" @click="openExport">导出 PDF</n-button>
+        <n-button size="small" :loading="exporting" :disabled="busy" @click="openExport">{{ narrow ? "下载 PDF" : "导出 PDF" }}</n-button>
         <button
           class="re-lock"
           :class="{ locked: exportLocked }"
@@ -597,23 +633,26 @@ onMounted(async () => {
     </div>
 
     <p class="si-path muted">
-      {{ filePath }}<span v-if="exportDir">　·　导出到 {{ exportDir }}</span>
+      {{ filePath }}<span v-if="exportDir && !narrow">　·　导出到 {{ exportDir }}</span>
     </p>
 
-    <n-modal v-model:show="exportOpen" preset="dialog" title="导出 PDF" :show-icon="false">
+    <n-modal v-model:show="exportOpen" preset="dialog" :title="narrow ? '下载 PDF' : '导出 PDF'" :show-icon="false">
       <div class="confirm-body">
-        <label class="re-export-label">保存到</label>
-        <div class="re-dir-row">
-          <n-input
-            v-model:value="exportDirDraft"
-            placeholder="导出目录的绝对路径"
-            :disabled="savingDir"
-            @blur="saveExportDir"
-            @keydown.enter.prevent="saveExportDir"
-          />
-          <n-button v-if="pathPickerEnabled" :disabled="savingDir" @click="pickExportDir">浏览</n-button>
-        </div>
-        <p class="re-export-note">改完回车即生效，会记住（同名文件<strong>直接覆盖</strong>）</p>
+        <!-- 手机上没有「导出目录」这回事，直接交给浏览器下载 -->
+        <template v-if="!narrow">
+          <label class="re-export-label">保存到</label>
+          <div class="re-dir-row">
+            <n-input
+              v-model:value="exportDirDraft"
+              placeholder="导出目录的绝对路径"
+              :disabled="savingDir"
+              @blur="saveExportDir"
+              @keydown.enter.prevent="saveExportDir"
+            />
+            <n-button v-if="pathPickerEnabled" :disabled="savingDir" @click="pickExportDir">浏览</n-button>
+          </div>
+          <p class="re-export-note">改完回车即生效，会记住（同名文件<strong>直接覆盖</strong>）</p>
+        </template>
         <label class="re-export-label">文件名</label>
         <n-input v-model:value="exportName" placeholder="不带 .pdf 后缀">
           <template #suffix>.pdf</template>
@@ -621,7 +660,7 @@ onMounted(async () => {
       </div>
       <template #action>
         <n-button size="small" :disabled="exporting" @click="exportOpen = false">取消</n-button>
-        <n-button size="small" type="primary" :loading="exporting" @click="doExport()">导出</n-button>
+        <n-button size="small" type="primary" :loading="exporting" @click="doExport()">{{ narrow ? "下载" : "导出" }}</n-button>
       </template>
     </n-modal>
 
