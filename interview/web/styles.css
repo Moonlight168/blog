@@ -339,6 +339,13 @@ main { height: calc(100vh - 72px); }
 /* 简历的历史版本预览：老版本是 HTML，塞进页面会把它的 <style> 也带进来，所以走 PDF。
    铺满整栏，滚动交给阅读器自己——外面再套一层就又成双滚动条了。 */
 .re-history-pdf { display: block; width: 100%; height: 100%; border: 0; border-radius: 8px; background: #fff; }
+/* 手机端没有 PDF 阅读器：主预览和历史预览都退化成纯文本（等价于 txt 版），自己滚动 */
+.re-text-preview, .re-history-text {
+  margin: 0; width: 100%; height: 100%; box-sizing: border-box;
+  overflow: auto; padding: 14px; background: #fff; color: #24332b;
+  font-family: "SFMono-Regular", Consolas, "PingFang SC", monospace;
+  font-size: 12px; line-height: 1.75; white-space: pre-wrap; word-break: break-word;
+}
 /* 嵌 PDF 时上面那块也不滚，整栏交给阅读器（它内部那根不算外层）。看 markdown 的自我介绍那边不受影响。 */
 .si-history-preview-body:has(.re-history-pdf) { overflow: hidden; padding: 8px; }
 /* 回滚按钮和右上角的关闭 ✕ 拉开距离：挨在一起容易点错，而这两件事后果天差地别 */

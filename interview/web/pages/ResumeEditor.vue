@@ -132,9 +132,9 @@ async function switchFile(next: string) {
 }
 
 /**
- * 生成预览用的 PDF。
- * 每次约 2～3 秒（Chrome 的打印排版本身就这么慢），所以不做逐键实时，
- * 由刷新按钮、保存、撤销/重做和 AI 改写触发；手工逐键输入仍不触发。
+ * 生成预览。
+ * 桌面端渲染成 PDF（每次约 2～3 秒，所以不做逐键实时，由刷新按钮、保存、撤销/重做和 AI 改写触发）；
+ * 手机端没有内嵌 PDF 阅读器，改为直接把 HTML 转成纯文本预览，等价于 txt 版。
  */
 async function refreshPdf() {
   if (rendering.value) { previewQueued = true; return; }
@@ -142,7 +142,13 @@ async function refreshPdf() {
   pdfError.value = "";
   try {
     await syncFromDisk();
-    if (!html.value.trim()) return;
+    if (!html.value.trim()) { previewText.value = ""; return; }
+
+    if (narrow.value) {
+      previewText.value = htmlToText(html.value);
+      stalePreview.value = false;
+      return;
+    }
 
     const response = await fetch(API.documentPdf("resume"), {
       method: "POST",
@@ -175,10 +181,24 @@ async function refreshPdf() {
 
 const previewLoading = ref(false);
 const previewUrl = ref("");
+const previewText = ref("");
+const historyText = ref("");
+
+/** 手机端预览：把简历 HTML 转成可读的纯文本（去掉照片，相对路径在文本里没有意义还会 404） */
+function htmlToText(source: string): string {
+  const host = document.createElement("div");
+  host.style.cssText = "position:fixed;left:-99999px;top:0;width:800px;";
+  host.innerHTML = source;
+  host.querySelectorAll("img, script, style").forEach((node) => node.remove());
+  const text = (host.innerText || host.textContent || "").replace(/\n{3,}/g, "\n\n").trim();
+  host.remove();
+  return text;
+}
 
 function dropPreview() {
   if (previewUrl.value) URL.revokeObjectURL(previewUrl.value);
   previewUrl.value = "";
+  historyText.value = "";
 }
 
 async function previewCommit(hash: string) {
@@ -189,6 +209,11 @@ async function previewCommit(hash: string) {
       method: "POST",
       body: JSON.stringify({ file: file.value, hash }),
     });
+    dropPreview();
+    if (narrow.value) {
+      historyText.value = htmlToText(data.html);
+      return;
+    }
     const response = await fetch(API.documentPdf("resume"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -199,7 +224,6 @@ async function previewCommit(hash: string) {
       throw new Error(detail.error || `生成这一版的预览失败（HTTP ${response.status}）`);
     }
     const blob = await response.blob();
-    dropPreview();
     // 历史预览用 page-fit：目的是「一眼看全这一版长什么样」。用 100%（真实大小）页面会超出这一栏，
     // 于是阅读器出现滚动条、外层再来一根——就是那对「双滚动条」。主预览仍用 page-width。
     previewUrl.value = `${URL.createObjectURL(blob)}#zoom=page-fit`;
@@ -332,7 +356,14 @@ let barOrigin = { y: 0, height: 0 };
 /** 手机上左右分栏放不下，改成上下分栏（预览在上、对话在下） */
 const narrowQuery = typeof window !== "undefined" ? window.matchMedia("(max-width: 850px)") : undefined;
 const narrow = ref(narrowQuery?.matches ?? false);
-const syncNarrow = () => { narrow.value = narrowQuery?.matches ?? false; };
+const syncNarrow = () => {
+  const next = narrowQuery?.matches ?? false;
+  if (next === narrow.value) return;
+  narrow.value = next;
+  // 换布局后预览形态也变了（PDF ↔ 纯文本），立刻按新形态重算一次
+  if (html.value.trim()) void refreshPdf();
+  if (previewHash.value) void previewCommit(previewHash.value);
+};
 
 function clampNarrowSize(px: number) {
   const body = bodyHeight.value || window.innerHeight;
@@ -478,7 +509,7 @@ onMounted(async () => {
         <template #1>
         <section class="re-pane">
           <div class="re-pane-head">
-            <span>{{ editing ? "编辑（HTML）" : "预览（A4 · 与导出同一份 PDF）" }}</span>
+            <span>{{ editing ? "编辑（HTML）" : narrow ? "预览（文本）" : "预览（A4 · 与导出同一份 PDF）" }}</span>
             <button class="si-mode" :disabled="busy" @click="toggleEditing">{{ editing ? "完成" : "编辑" }}</button>
           </div>
           <textarea
@@ -490,7 +521,9 @@ onMounted(async () => {
             @input="onInput"
           />
           <div v-else class="re-preview">
-            <div v-if="rendering" class="re-preview-loading">
+            <!-- 手机上没有内嵌 PDF 阅读器：直接显示纯文本（等价于 txt 版） -->
+            <pre v-if="narrow" class="re-text-preview">{{ previewText || "点「刷新预览」生成文本预览" }}</pre>
+            <div v-else-if="rendering" class="re-preview-loading">
               <span class="re-spinner" />
               <p>正在排版…（约 2~3 秒）</p>
             </div>
@@ -652,7 +685,8 @@ onMounted(async () => {
                    两个转圈一起转（外面罩整个弹窗、里面罩预览栏）看着像卡死了，
                    外面那个已经说明"在加载"，里面就等它让位 -->
               <n-spin :show="previewLoading && !historyLoading">
-                <iframe v-if="previewUrl" class="re-history-pdf" :src="previewUrl" title="历史版本预览" />
+                <pre v-if="narrow && historyText" class="re-history-text">{{ historyText }}</pre>
+                <iframe v-else-if="previewUrl" class="re-history-pdf" :src="previewUrl" title="历史版本预览" />
                 <p v-else-if="!previewLoading" class="muted si-history-hint">左侧选一个版本看它当时长什么样。</p>
               </n-spin>
             </div>
