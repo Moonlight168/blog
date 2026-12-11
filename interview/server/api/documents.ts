@@ -388,6 +388,33 @@ const shared: Route[] = [
 /** 简历专属：自我介绍不导 PDF，也没有导出目录 */
 const resumeOnly: Route[] = [
   {
+    /**
+     * 简历里的图片（照片）：手机端 HTML 预览靠它显示。
+     *
+     * 预览是把简历 HTML 塞进 iframe，而 iframe 里没有「简历目录」这个概念，
+     * `<img src="photo.jpg">` 这样的相对路径会落到站点根上 —— 前端把 src 换成这个接口。
+     */
+    method: "GET",
+    pattern: PATTERN.documentAsset,
+    raw: true,
+    handler: ({ params, query, response }) => {
+      if (kindOf(params) !== "resume") throw new HttpError(404, "只有简历有图片资源");
+      const file = resolverOf("resume").resolve(config.resumeDir, String(query.get("file") ?? ""));
+      if (!file) throw new HttpError(404, "没有这份简历");
+      // 图片只能来自这份简历的同目录：名字里带 .. 或绝对路径一律拒绝
+      const asset = insideDirectory(path.dirname(file.path), String(query.get("name") ?? ""));
+      if (!asset) throw new HttpError(404, "找不到这张图片");
+      const bytes = fs.readFileSync(asset);
+      response.writeHead(200, {
+        "Content-Type": IMAGE_MIME[path.extname(asset).toLowerCase()] ?? "application/octet-stream",
+        "Content-Length": bytes.length,
+        // 照片跟着简历改，短缓存够用，换了图不用强刷
+        "Cache-Control": "private, max-age=60",
+      });
+      response.end(bytes);
+    },
+  },
+  {
     /** 预览与导出走同一条渲染：预览把 PDF 字节直接回给前端显示 */
     method: "POST",
     pattern: PATTERN.documentPdf,
@@ -446,6 +473,24 @@ const resumeOnly: Route[] = [
 ];
 
 export default [...shared, ...resumeOnly] as Route[];
+
+/** 简历里的图片只可能是这几种位图，其余按二进制回 */
+const IMAGE_MIME: Record<string, string> = {
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".png": "image/png",
+  ".webp": "image/webp",
+  ".gif": "image/gif",
+};
+
+/** 把相对图片名解析到 dir 内；越界（`..`、绝对路径）或不是文件都返回 null */
+function insideDirectory(dir: string, name: string): string | null {
+  if (!name) return null;
+  const full = path.resolve(dir, name);
+  const relative = path.relative(dir, full);
+  if (!relative || relative.startsWith("..") || path.isAbsolute(relative)) return null;
+  return fs.existsSync(full) && fs.statSync(full).isFile() ? full : null;
+}
 
 /** 预览与下载共用一次排版：把编辑器里的 HTML 渲染成 PDF 字节，临时文件读完即删 */
 async function renderResumePdf(body: any): Promise<Buffer> {

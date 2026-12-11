@@ -6,6 +6,7 @@ import { renderMarkdown } from "../lib/markdown";
 import { API } from "../../shared/routes.ts";
 import { useDocumentEditor, type Commit } from "../composables/useDocumentEditor";
 import ChatJumps from "../components/ChatJumps.vue";
+import HtmlPreview from "../components/HtmlPreview.vue";
 
 interface ResumeFile { file: string; name: string }
 interface Person { id: string; label: string; resumes: ResumeFile[] }
@@ -134,7 +135,7 @@ async function switchFile(next: string) {
 /**
  * 生成预览。
  * 桌面端渲染成 PDF（每次约 2～3 秒，所以不做逐键实时，由刷新按钮、保存、撤销/重做和 AI 改写触发）；
- * 手机端没有内嵌 PDF 阅读器，改为直接把 HTML 转成纯文本预览，等价于 txt 版。
+ * 手机端没有内嵌 PDF 阅读器，直接把 HTML 放进 iframe 显示。
  */
 async function refreshPdf() {
   if (rendering.value) { previewQueued = true; return; }
@@ -142,10 +143,10 @@ async function refreshPdf() {
   pdfError.value = "";
   try {
     await syncFromDisk();
-    if (!html.value.trim()) { previewText.value = ""; return; }
+    if (!html.value.trim()) { previewHtml.value = ""; return; }
 
     if (narrow.value) {
-      previewText.value = htmlToText(html.value);
+      previewHtml.value = html.value;
       stalePreview.value = false;
       return;
     }
@@ -177,28 +178,18 @@ async function refreshPdf() {
   }
 }
 
-// ---- 历史版本预览（简历走 PDF：老版本的 HTML 直接塞进页面会把它的 <style> 也带进来、把界面搞花）----
+// ---- 历史版本预览（桌面走 PDF：老版本的 HTML 直接塞进页面会把它的 <style> 也带进来；手机走 iframe，样式自带隔离）----
 
 const previewLoading = ref(false);
 const previewUrl = ref("");
-const previewText = ref("");
-const historyText = ref("");
-
-/** 手机端预览：把简历 HTML 转成可读的纯文本（去掉照片，相对路径在文本里没有意义还会 404） */
-function htmlToText(source: string): string {
-  const host = document.createElement("div");
-  host.style.cssText = "position:fixed;left:-99999px;top:0;width:800px;";
-  host.innerHTML = source;
-  host.querySelectorAll("img, script, style").forEach((node) => node.remove());
-  const text = (host.innerText || host.textContent || "").replace(/\n{3,}/g, "\n\n").trim();
-  host.remove();
-  return text;
-}
+/** 手机端的 HTML 预览：主预览与历史预览各存一份 */
+const previewHtml = ref("");
+const historyHtml = ref("");
 
 function dropPreview() {
   if (previewUrl.value) URL.revokeObjectURL(previewUrl.value);
   previewUrl.value = "";
-  historyText.value = "";
+  historyHtml.value = "";
 }
 
 async function previewCommit(hash: string) {
@@ -211,7 +202,7 @@ async function previewCommit(hash: string) {
     });
     dropPreview();
     if (narrow.value) {
-      historyText.value = htmlToText(data.html);
+      historyHtml.value = data.html;
       return;
     }
     const response = await fetch(API.documentPdf("resume"), {
@@ -396,7 +387,7 @@ const syncNarrow = () => {
   const next = narrowQuery?.matches ?? false;
   if (next === narrow.value) return;
   narrow.value = next;
-  // 换布局后预览形态也变了（PDF ↔ 纯文本），立刻按新形态重算一次
+  // 换布局后预览形态也变了（PDF ↔ HTML），立刻按新形态重算一次
   if (html.value.trim()) void refreshPdf();
   if (previewHash.value) void previewCommit(previewHash.value);
 };
@@ -545,7 +536,7 @@ onMounted(async () => {
         <template #1>
         <section class="re-pane">
           <div class="re-pane-head">
-            <span>{{ editing ? "编辑（HTML）" : narrow ? "预览（文本）" : "预览（A4 · 与导出同一份 PDF）" }}</span>
+            <span>{{ editing ? "编辑（HTML）" : narrow ? "预览（HTML）" : "预览（A4 · 与导出同一份 PDF）" }}</span>
             <button class="si-mode" :disabled="busy" @click="toggleEditing">{{ editing ? "完成" : "编辑" }}</button>
           </div>
           <textarea
@@ -557,8 +548,11 @@ onMounted(async () => {
             @input="onInput"
           />
           <div v-else class="re-preview">
-            <!-- 手机上没有内嵌 PDF 阅读器：直接显示纯文本（等价于 txt 版） -->
-            <pre v-if="narrow" class="re-text-preview">{{ previewText || "点「刷新预览」生成文本预览" }}</pre>
+            <!-- 手机上没有内嵌 PDF 阅读器：整份 HTML 放进 iframe，样式与照片都在 -->
+            <template v-if="narrow">
+              <HtmlPreview v-if="previewHtml" :html="previewHtml" :file="file" title="简历预览" />
+              <p v-else class="muted">点「刷新预览」生成 HTML 预览</p>
+            </template>
             <div v-else-if="rendering" class="re-preview-loading">
               <span class="re-spinner" />
               <p>正在排版…（约 2~3 秒）</p>
@@ -724,7 +718,7 @@ onMounted(async () => {
                    两个转圈一起转（外面罩整个弹窗、里面罩预览栏）看着像卡死了，
                    外面那个已经说明"在加载"，里面就等它让位 -->
               <n-spin :show="previewLoading && !historyLoading">
-                <pre v-if="narrow && historyText" class="re-history-text">{{ historyText }}</pre>
+                <HtmlPreview v-if="narrow && historyHtml" :html="historyHtml" :file="file" title="历史版本预览" />
                 <iframe v-else-if="previewUrl" class="re-history-pdf" :src="previewUrl" title="历史版本预览" />
                 <p v-else-if="!previewLoading" class="muted si-history-hint">左侧选一个版本看它当时长什么样。</p>
               </n-spin>
