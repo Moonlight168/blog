@@ -3,6 +3,10 @@ import { registerHooks } from "node:module";
 import test from "node:test";
 import { effectScope, nextTick } from "vue";
 import { API, type DocumentKind } from "../../shared/routes.ts";
+import { installBrowserEnv } from "../helpers/browser-env.ts";
+
+// 组合函数要用 document 判断前后台切换，Node 里没有
+installBrowserEnv();
 
 // 只替换 UI 通知环境；组合函数、Vue 响应式和 HTTP/流解析走真实实现。
 registerHooks({ resolve(specifier, context, next) {
@@ -18,19 +22,21 @@ test("读取改稿前置文件时已经锁定，停止后不发送模型请求",
   editor.file.value = "sample.html";
   editor.content.value = "原稿";
   editor.instruction.value = "修改";
-  let calls = 0;
-  t.mock.method(globalThis, "fetch", (_url: string, options: RequestInit) => {
-    calls++;
+  let reviseCalls = 0;
+  t.mock.method(globalThis, "fetch", (url: string, options: RequestInit) => {
+    if (url === API.documentCancel("resume")) return Promise.resolve(Response.json({}));
+    if (url === API.documentRevise("resume")) { reviseCalls += 1; return Promise.resolve(Response.json({})); }
+    // 前置读盘先挂着，制造「正在读盘」这一刻
     return new Promise<Response>((_resolve, reject) => {
       if (options.signal?.aborted) return reject(new DOMException("停止", "AbortError"));
       options.signal?.addEventListener("abort", () => reject(new DOMException("停止", "AbortError")), { once: true });
     });
   });
   const pending = editor.revise();
-  assert.equal(editor.busy.value, true);
-  editor.abortRevise();
+  assert.equal(editor.busy.value, true, "读盘期间就该锁住");
+  await editor.abortRevise();
   await pending;
-  assert.equal(calls, 1);
+  assert.equal(reviseCalls, 0, "停在这一步就不该再把指令发给模型");
   assert.equal(editor.busy.value, false);
   assert.equal(editor.instruction.value, "修改");
 });
@@ -51,24 +57,31 @@ test("读盘期间的新输入不会被迟到的响应覆盖", async (t) => {
   assert.equal(editor.content.value, "新输入");
 });
 
-test("离开编辑页会中止等待中的读取并释放忙碌状态", async (t) => {
+test("离开编辑页不中断改稿，回复仍写回对应的对话", async (t) => {
+  const storage = new Map<string, string>();
+  Object.defineProperty(globalThis, "localStorage", { value: { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => storage.set(key, value), removeItem: (key: string) => storage.delete(key) }, configurable: true });
+  t.after(() => Reflect.deleteProperty(globalThis, "localStorage"));
   const scope = effectScope();
   const editor = scope.run(() => useDocumentEditor({ kind: "resume" }))!;
   editor.file.value = "sample.html";
+  editor.content.value = "原稿";
   editor.instruction.value = "修改";
   let signal: AbortSignal | null | undefined;
-  t.mock.method(globalThis, "fetch", (_url: string, options: RequestInit) => {
-    signal = options.signal;
-    return new Promise<Response>((_resolve, reject) => {
-      if (signal?.aborted) return reject(new DOMException("停止", "AbortError"));
-      signal?.addEventListener("abort", () => reject(new DOMException("停止", "AbortError")), { once: true });
-    });
+  t.mock.method(globalThis, "fetch", (url: string, options: RequestInit) => {
+    if (url === API.documentRevise("resume")) {
+      signal = options.signal;
+      return Promise.resolve(new Response(
+        `${JSON.stringify({ type: "result", data: { action: "answer", reply: "建议压缩重复表述", html: "", uncommitted: false } })}\n`,
+      ));
+    }
+    return Promise.resolve(Response.json({ html: "原稿", uncommitted: false }));
   });
   const pending = editor.revise();
   scope.stop();
   await pending;
-  assert.equal(signal?.aborted, true);
+  assert.equal(signal?.aborted, false, "切走不中断改稿，半截稿子比多等几十秒更糟");
   assert.equal(editor.busy.value, false);
+  assert.equal(JSON.parse(storage.get("resume-chat:sample.html") ?? "[]").length, 2, "回复要写回它当初对应的那份对话");
 });
 
 test("清空对话先重置服务端历史，失败保留界面记录", async (t) => {

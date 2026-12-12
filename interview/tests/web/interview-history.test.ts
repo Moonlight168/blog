@@ -43,6 +43,7 @@ test("历史详情渲染追问记录", async () => {
       removeSession: () => {}, refile: () => {},
       durationLabel, resumeLabel, statLabel, timeLabel, topicLabel,
       renderMarkdown: (text: string) => text,
+      route: { params: { id: "1" } },
       detail: {
         session: { series: "Java", chapterPath: "Java/状态机.md", resumePath: "alice/resume.html", startedAt: "2026-01-01" },
         questionCount: 1, archivedCount: 1, averageScore: 80,

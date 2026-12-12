@@ -14,7 +14,8 @@ test("取消发送恢复旧草稿，但不覆盖等待期间输入的新草稿",
   for (const newDraft of ["", "等待期间的新草稿"]) {
     const draft = { value: "原消息" };
     const submit = async (_body: unknown, restore: () => void) => { draft.value = newDraft; restore(); };
-    const send = new Function("draft", "sending", "submit", `${code}; return send;`)(draft, { value: false }, submit);
+    const pendingAction = { value: "" };
+    const send = new Function("draft", "sending", "submit", "pendingAction", `${code}; return send;`)(draft, { value: false }, submit, pendingAction);
     await send();
     assert.equal(draft.value, newDraft || "原消息");
   }

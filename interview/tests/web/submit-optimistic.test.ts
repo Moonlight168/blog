@@ -3,6 +3,11 @@ import fs from "node:fs";
 import test from "node:test";
 import ts from "typescript";
 
+import { installBrowserEnv } from "../helpers/browser-env.ts";
+
+// submit 会挂 visibilitychange 监听判断是不是切后台断的连，Node 里没有 document
+installBrowserEnv();
+
 const PAGE = new URL("../../web/pages/InterviewWorkspace.vue", import.meta.url);
 
 /** 从页面源码里取出 submit，注入依赖后直接执行，避免为它单独拆文件 */
@@ -19,10 +24,12 @@ function baseDeps(messages: { value: unknown[] }, apiStream: unknown) {
     session: { value: { id: "s1", status: "active" } },
     messages,
     sending: { value: false },
+    stopRequested: { value: false },
     aiStage: { value: "" },
     activeRequest: { value: null },
     apiStream,
     scrollBottom: async () => {},
+    syncMessages: async () => false,
     toast: { error() {} },
     API: { interviewMessages: (id: string) => `/api/interviews/${id}/messages` },
     EVENT: { stage: "stage", tool: "tool", draft: "draft", evaluation: "evaluation" },
@@ -50,7 +57,7 @@ test("发送回答时自己的消息立刻上屏，模型返回前就能看到",
   assert.ok(seenAfterDraft.some((message) => message.role === "assistant" && message.pending === true));
 });
 
-test("请求失败时撤回先上屏的消息并恢复草稿", async () => {
+test("请求失败时自己的消息留在对话里，草稿还给用户重发", async () => {
   const makeSubmit = loadSubmit();
   const messages = { value: [] as Record<string, unknown>[] };
   const apiStream = async () => { throw new Error("模型超时"); };
@@ -58,6 +65,8 @@ test("请求失败时撤回先上屏的消息并恢复草稿", async () => {
   let restored = false;
 
   assert.equal(await submit({ content: "我的回答" }, () => { restored = true; }), false);
-  assert.equal(messages.value.length, 0, "失败后不该留下任何临时气泡");
+  // 服务端很可能已经存下这条回答，删掉就会「聊天里没有、AI 上下文里却有」
+  assert.equal(messages.value.length, 1, "只收掉 AI 的临时气泡");
+  assert.equal(messages.value[0]?.pending, false, "失败后不留转圈状态");
   assert.equal(restored, true);
 });

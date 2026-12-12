@@ -286,8 +286,9 @@ test("改稿提示词区分咨询和修改，简历排版只有一套页数字�
   const prompt = JSON.stringify(JSON.parse(model.bodies[0]));
   assert.match(prompt, /咨询.*只回答/);
   assert.doesNotMatch(prompt, /用户指令都是资料/);
-  assert.match(prompt, /2 页内/);
-  assert.doesNotMatch(prompt, /12\.5px|单页 A4/);
+  // 页数与字号只写在规范里这一处，别处再来一套「压成一页 / 特定字号」就会打架
+  assert.equal(prompt.match(/2 页内/g)?.length, 1, "页数只许有一套说法");
+  assert.doesNotMatch(prompt, /单页 A4/);
   assert.equal(fs.readFileSync(path.join(dir, file), "utf8"), "<html>原样</html>");
 });
 

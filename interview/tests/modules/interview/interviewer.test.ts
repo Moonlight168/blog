@@ -250,9 +250,10 @@ test("目标是「简历深挖」文件时同样不注入 JD，技能方向要�
     assert.ok(!JSON.stringify(messages).includes("LangGraph"), "「简历深挖」文件不是真 JD，不能注入");
     const system = String(messages[0].content);
     assert.match(system, /专业技能/);
-    assert.match(system, /八股\/原理型问题/, "技能方向必须明确出八股/原理题");
+    assert.match(system, /八股题/, "技能方向必须明确出八股题");
+    assert.match(system, /考原理/, "技能方向要考原理而不是用法清单");
     assert.match(system, /不要问具体项目经历/, "技能方向不能滑回项目经历");
-    assert.match(system, /不要绑定具体项目经历/);
+    assert.match(system, /不绑定具体项目经历/);
   });
 });
 
@@ -282,8 +283,8 @@ test("岗位定制第一阶段考八股：只考知识点本身，不套项目�
       }),
     });
     const system = String(lastBody().messages[0].content);
-    assert.match(system, /八股\/原理题/);
-    assert.match(system, /不要绑定具体项目经历/);
+    assert.match(system, /八股题/);
+    assert.match(system, /不问项目经历|不要绑定具体项目经历/);
     assert.match(String(lastBody().messages[1].content), /基础知识（八股）/);
   });
 });
@@ -299,8 +300,9 @@ test("岗位定制最后阶段考看法：问技术趋势与判断，不考具�
       }),
     });
     const system = String(lastBody().messages[0].content);
-    assert.match(system, /开放性的看法题/);
-    assert.match(system, /亮观点/);
+    assert.match(system, /出一道看法题/);
+    assert.match(system, /技术趋势|做事方式的判断/);
+    assert.match(system, /先亮观点/);
   });
 });
 
