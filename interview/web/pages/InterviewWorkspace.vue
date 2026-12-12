@@ -1004,7 +1004,7 @@ onBeforeUnmount(() => { window.clearInterval(timer); activeRequest.value?.abort(
             </div>
             <div>
               <label>方向</label>
-              <n-select v-model:value="resumeFocus" :disabled="locked || !jdMode || Boolean(jdPath)" :options="RESUME_FOCUS_OPTIONS" />
+              <n-select v-model:value="resumeFocus" :disabled="locked || Boolean(jdMode && jdPath)" :options="RESUME_FOCUS_OPTIONS" />
             </div>
           </div>
           <div class="two-cols">
