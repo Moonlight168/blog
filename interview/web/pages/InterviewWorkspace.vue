@@ -63,6 +63,15 @@ let lastExpirySync = 0;
 const chapters = computed<Chapter[]>(() => topics.value.find((item) => item.name === series.value)?.chapters ?? []);
 /** 岗位定制模式：按目标岗位 + 简历出题，不需要（也不校验）知识分类与章节 */
 const jdMode = computed(() => mode.value === "jd");
+/**
+ * 方向下拉能否选：简历深挖才起作用 —— 没选目标岗位，或选的就是「简历深挖」那一项。
+ * 选了具体 JD 时按 JD 出题，方向不生效。
+ */
+const focusDisabled = computed(() =>
+  locked.value
+  || !jdMode.value
+  || (jdPath.value !== "" && !jdPath.value.includes("简历深挖")),
+);
 const hrMode = computed(() => mode.value === "hr");
 /** 岗位定制和人事面试都不用手选分类章节：前者由模型按题目内容定，后者固定归到软素质文档 */
 const autoTarget = computed(() => jdMode.value || hrMode.value);
@@ -1004,7 +1013,7 @@ onBeforeUnmount(() => { window.clearInterval(timer); activeRequest.value?.abort(
             </div>
             <div>
               <label>方向</label>
-              <n-select v-model:value="resumeFocus" :disabled="locked || Boolean(jdMode && jdPath)" :options="RESUME_FOCUS_OPTIONS" />
+              <n-select v-model:value="resumeFocus" :disabled="focusDisabled" :options="RESUME_FOCUS_OPTIONS" />
             </div>
           </div>
           <div class="two-cols">
