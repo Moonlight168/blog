@@ -324,7 +324,7 @@ async function doExport(nameOverride?: string) {
   const wanted = nameOverride ?? exportName.value;
   exporting.value = true;
   try {
-    if (narrow.value) {
+    if (downloadMode.value) {
       await downloadPdf(wanted);
       exportOpen.value = false;
       exportName.value = (wanted || name.value).replace(/\.pdf$/i, "");
@@ -383,6 +383,14 @@ let barOrigin = { y: 0, height: 0 };
 /** 手机上左右分栏放不下，改成上下分栏（预览在上、对话在下） */
 const narrowQuery = typeof window !== "undefined" ? window.matchMedia("(max-width: 850px)") : undefined;
 const narrow = ref(narrowQuery?.matches ?? false);
+/**
+ * 远程访问（不是从本机打开）时「导出」没有意义 —— 文件落在服务器磁盘上，用户拿不到。
+ * 这种情况直接走浏览器下载，与手机端行为一致。
+ */
+const remoteAccess = typeof window !== "undefined"
+  && !["localhost", "127.0.0.1", "::1", "[::1]"].includes(window.location.hostname);
+/** 下载 PDF 而不是导出到目录：手机端没有内嵌 PDF 预览，远程访问拿不到服务器上的文件 */
+const downloadMode = computed(() => narrow.value || remoteAccess);
 const syncNarrow = () => {
   const next = narrowQuery?.matches ?? false;
   if (next === narrow.value) return;
@@ -503,7 +511,7 @@ onMounted(async () => {
         <n-button size="small" @click="openHistory">历史</n-button>
         <n-button size="small" type="primary" :loading="saving" :disabled="busy || !uncommitted" @click="save">保存</n-button>
         <n-button size="small" :loading="discarding" :disabled="busy || !uncommitted" @click="discard">放弃改动</n-button>
-        <n-button size="small" :loading="exporting" :disabled="busy" @click="openExport">{{ narrow ? "下载 PDF" : "导出 PDF" }}</n-button>
+        <n-button size="small" :loading="exporting" :disabled="busy" @click="openExport">{{ downloadMode ? "下载 PDF" : "导出 PDF" }}</n-button>
         <button
           class="re-lock"
           :class="{ locked: exportLocked }"
@@ -627,13 +635,13 @@ onMounted(async () => {
     </div>
 
     <p class="si-path muted">
-      {{ filePath }}<span v-if="exportDir && !narrow">　·　导出到 {{ exportDir }}</span>
+      {{ filePath }}<span v-if="exportDir && !downloadMode">　·　导出到 {{ exportDir }}</span>
     </p>
 
-    <n-modal v-model:show="exportOpen" preset="dialog" :title="narrow ? '下载 PDF' : '导出 PDF'" :show-icon="false">
+    <n-modal v-model:show="exportOpen" preset="dialog" :title="downloadMode ? '下载 PDF' : '导出 PDF'" :show-icon="false">
       <div class="confirm-body">
         <!-- 手机上没有「导出目录」这回事，直接交给浏览器下载 -->
-        <template v-if="!narrow">
+        <template v-if="!downloadMode">
           <label class="re-export-label">保存到</label>
           <div class="re-dir-row">
             <n-input
@@ -654,7 +662,7 @@ onMounted(async () => {
       </div>
       <template #action>
         <n-button size="small" :disabled="exporting" @click="exportOpen = false">取消</n-button>
-        <n-button size="small" type="primary" :loading="exporting" @click="doExport()">{{ narrow ? "下载" : "导出" }}</n-button>
+        <n-button size="small" type="primary" :loading="exporting" @click="doExport()">{{ downloadMode ? "下载" : "导出" }}</n-button>
       </template>
     </n-modal>
 
