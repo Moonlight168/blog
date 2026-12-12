@@ -2,7 +2,16 @@ import { createHash } from "node:crypto";
 
 import { normalizeTitle } from "../question/text.ts";
 
-const HISTORY_LINK = /^→\s*\[回答历史\]\(([^)]+)\)\s*$/gm;
+/**
+ * 题块末尾那行 `→ [回答历史](...)`。
+ *
+ * 取值和删除用两个模式：带 `g` 的 `String.match` 返回的是**整段匹配的数组**，
+ * `[1]` 拿到的是第二条匹配而不是第一个分组 —— 之前共用一个 `g` 版正则，
+ * 结果 historyUrl 恒为空，复习页和归档都拿不到回答历史链接。
+ */
+const HISTORY_LINK_SOURCE = String.raw`^→\s*\[回答历史\]\(([^)]+)\)\s*$`;
+const HISTORY_LINK = new RegExp(HISTORY_LINK_SOURCE, "mu");
+const HISTORY_LINK_ALL = new RegExp(HISTORY_LINK_SOURCE, "gmu");
 
 /** 一级要点主句的字数上限，按「汉字当量」计。 */
 export const MAX_MAIN_UNITS = 30;
@@ -144,7 +153,7 @@ export function parseQuestions(markdown: string, sourcePath: string) {
     const section = markdown.slice(match.index + match[0].length, end).trim();
     const link = section.match(HISTORY_LINK)?.[1] ?? null;
     const answer = section
-      .replace(HISTORY_LINK, "")
+      .replace(HISTORY_LINK_ALL, "")
       .replace(/^---\s*$/gm, "")
       .trim();
     const title = match[1].trim();
