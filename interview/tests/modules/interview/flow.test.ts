@@ -7,10 +7,10 @@ import type { Evaluation, SessionWithFocus } from "../../../shared/types.ts";
 
 const QUESTION = { title: "当前题？", standardAnswer: "**锚点**：`短句`\n\n1. **要点**：短句" };
 
-test("问满题量上限自动收尾：不限时场次也不能一直下一题", async () => {
+test("问满题量上限自动收尾：30 分钟折算 6 题", async () => {
   const target = session({ mode: "interview" });
   const result = await advanceInterview({
-    session: target, ending: false, listAttempts: () => [], questionCount: 12,
+    session: target, ending: false, listAttempts: () => [], questionCount: 6,
     agent: {
       async summarize() { return "本场总评"; },
       async generateQuestion() { throw new Error("到了上限不该再出题"); },
@@ -18,12 +18,12 @@ test("问满题量上限自动收尾：不限时场次也不能一直下一题",
   });
   assert.equal(result.session.status, "completed");
   assert.deepEqual(result.messages.map((message) => message.kind), ["notice", "summary"]);
-  assert.match(String(result.messages[0].content), /已问满 12 题/);
+  assert.match(String(result.messages[0].content), /已问满 6 题/);
 });
 
 test("没到题量上限照常出下一题", async () => {
   const result = await advanceInterview({
-    session: session({ mode: "interview" }), ending: false, listAttempts: () => [], questionCount: 11,
+    session: session({ mode: "interview" }), ending: false, listAttempts: () => [], questionCount: 5,
     agent: {
       async summarize() { throw new Error("不该收尾"); },
       async generateQuestion() { return { ...QUESTION }; },
@@ -31,6 +31,18 @@ test("没到题量上限照常出下一题", async () => {
   });
   assert.equal(result.session.status, "active");
   assert.deepEqual(result.messages.map((message) => message.kind), ["question"]);
+});
+
+test("不限时场次按 60 分钟折算，问满 12 题同样收尾", async () => {
+  const result = await advanceInterview({
+    session: session({ mode: "interview", durationMinutes: 0 }), ending: false, listAttempts: () => [], questionCount: 12,
+    agent: {
+      async summarize() { return "本场总评"; },
+      async generateQuestion() { throw new Error("到了上限不该再出题"); },
+    },
+  });
+  assert.equal(result.session.status, "completed");
+  assert.match(String(result.messages[0].content), /已问满 12 题/);
 });
 
 test("末题归档后自动收尾，总评读取含末题的记录并保留回滚句柄", async () => {

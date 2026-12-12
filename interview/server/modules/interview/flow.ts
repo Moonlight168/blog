@@ -1,3 +1,4 @@
+import { questionLimitOf } from "../../../shared/questions.ts";
 import { focusPayload } from "./plan.ts";
 import { expired } from "./timer.ts";
 import { normalizeAnchor } from "../archive/format.ts";
@@ -6,14 +7,6 @@ import type { Message, Session } from "../../../shared/types.ts";
 
 const NEXT_RE = /^(下一题|下一个|next)$/iu;
 const END_RE = /^(结束|结束面试|到此为止|end)$/iu;
-
-/**
- * 一场最多问多少题：按最长实际面试 60 分钟、每题约 5 分钟估算。
- * 不限时的场次也按这个封顶——否则考点计划会一轮轮循环下去，永远问不完。
- */
-const MAX_INTERVIEW_MINUTES = 60;
-const MINUTES_PER_QUESTION = 5;
-const MAX_INTERVIEW_QUESTIONS = Math.floor(MAX_INTERVIEW_MINUTES / MINUTES_PER_QUESTION);
 
 function fallbackSummary(attempts: Array<{ title: string; score: number; comment: string }>): string {
   if (!attempts.length) return "本场面试已结束。本场没有形成可评分的回答，建议下一场先完整回答 2～3 道题再查看能力趋势。";
@@ -161,9 +154,10 @@ export async function advanceInterview({ session, ending, agent, listAttempts, q
   const messages: Message[] = [];
   const nextPaperIndex = (session.paperIndex ?? 0) + 1;
   const paperFinished = session.mode === "written" && nextPaperIndex >= (session.paperQuestions?.length ?? 0);
-  // 问满上限就收尾：不限时场次靠它封顶，避免一直下一题
+  // 问满本场题数就收尾：题数由所选时长折算，不限时场次按 60 分钟封顶，避免一直下一题
+  const questionLimit = questionLimitOf(Number(session.durationMinutes ?? 0));
   const reachedLimit = !ending && session.mode !== "written"
-    && Number(questionCount ?? 0) >= MAX_INTERVIEW_QUESTIONS;
+    && Number(questionCount ?? 0) >= questionLimit;
   if (ending || paperFinished || reachedLimit) {
     session.status = "completed";
     session.endedAt = new Date().toISOString();
@@ -175,7 +169,7 @@ export async function advanceInterview({ session, ending, agent, listAttempts, q
       messages.push({
         role: "assistant",
         kind: "notice",
-        content: `本场已问满 ${MAX_INTERVIEW_QUESTIONS} 题，按最长实际面试时长封顶。想继续练习可以新建一场，下面对本场做总结。`,
+        content: `本场已问满 ${questionLimit} 题（${session.durationMinutes ? `${session.durationMinutes} 分钟面试` : "不限时按 60 分钟折算"}），想继续练习可以新建一场，下面对本场做总结。`,
       });
     }
     messages.push({ role: "assistant", kind: "summary", content: summary });

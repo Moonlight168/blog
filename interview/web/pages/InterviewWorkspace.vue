@@ -6,6 +6,7 @@ import { renderMarkdown } from "../lib/markdown";
 import { SILENT_PEAK_THRESHOLD, findSystemDefaultInput, peakAmplitude, stripDefaultPrefix } from "../lib/audio";
 import type { Chapter, Message, ResumeFocus, Session, TopicSeries } from "../../shared/types.ts";
 import { API } from "../../shared/routes.ts";
+import { questionLimitOf } from "../../shared/questions.ts";
 import { useSpeechSynthesis } from "../composables/useSpeechSynthesis";
 import { EVENT } from "../../shared/events.ts";
 import ChatJumps from "../components/ChatJumps.vue";
@@ -47,11 +48,11 @@ const series = ref("");
 const chapterPath = ref("");
 const mode = ref("interview");
 const durationMinutes = ref(30);
-/** 0 表示不限时 */
+/** 0 表示不限时；题数按时长折算，直接写在选项上，选时长时就知道本场大概几题 */
 const DURATION_OPTIONS = [
   { label: "不限时", value: 0 },
   ...[15, 30, 45, 60, 90].map((minutes) => ({ label: `${minutes} 分钟`, value: minutes })),
-];
+].map((option) => ({ label: `${option.label}（${questionLimitOf(option.value)} 题）`, value: option.value }));
 const session = ref<Session | null>(null);
 const messages = ref<Message[]>([]);
 const draft = ref("");
