@@ -3,6 +3,7 @@ import { ref } from "vue";
 
 /**
  * 纯静态内容 + 本地交互（切换框架、对照、自检勾选），不请求接口，不保存数据。
+ * 页面按一条链路排：救场 → 选框架 → 开口 → 展开 → 对照 → 练习，每节结尾接下一节的动作。
  */
 
 type FrameworkId = "conclusion" | "star" | "tradeoff";
@@ -75,7 +76,8 @@ interface Step {
   detail: string;
 }
 
-const THINKING_STEPS: Step[] = [
+/** 第二节：定结构前先做的两件事 */
+const FRAMING_STEPS: Step[] = [
   {
     title: "先听题型",
     detail: "「怎么设计」方案题，「为什么」原理题，「遇到过吗」经历题，「优缺点」对比题。",
@@ -84,10 +86,10 @@ const THINKING_STEPS: Step[] = [
     title: "抓 2 个关键词",
     detail: "数据量、并发、历史兼容这类限定词，答案必须正面回应。",
   },
-  {
-    title: "30 秒内定结构",
-    detail: "方案题用「问题-方案-取舍」，经历题用 STAR，判断题用「结论先行」。",
-  },
+];
+
+/** 第三节：结构定好后，怎么把第一句说出口 */
+const OPENING_STEPS: Step[] = [
   {
     title: "先说第一句",
     detail: "结论或确认：「您问的是 X 这种情况怎么处理，对吗？」",
@@ -164,12 +166,12 @@ function jumpTo(id: string) {
 }
 
 const JUMP_ITEMS = [
-  { id: "tips-aid", label: "卡住急救" },
-  { id: "tips-framework", label: "答题框架" },
-  { id: "tips-thinking", label: "临场拆题" },
-  { id: "tips-speaking", label: "表达节奏" },
-  { id: "tips-sample", label: "实战对比" },
-  { id: "tips-practice", label: "练习方法" },
+  { id: "tips-aid", label: "01 救场" },
+  { id: "tips-framework", label: "02 选框架" },
+  { id: "tips-thinking", label: "03 开口" },
+  { id: "tips-speaking", label: "04 展开" },
+  { id: "tips-sample", label: "05 对照" },
+  { id: "tips-practice", label: "06 练习" },
 ];
 </script>
 
@@ -179,7 +181,7 @@ const JUMP_ITEMS = [
       <div>
         <div class="eyebrow">ANSWER PLAYBOOK</div>
         <h1>面试技巧</h1>
-        <p class="muted">卡住时怎么救、用什么框架、怎么练。</p>
+        <p class="muted">一题从卡住到答顺，六步依次走：救场 → 选框架 → 开口 → 展开 → 对照 → 练习。</p>
       </div>
     </div>
 
@@ -190,7 +192,8 @@ const JUMP_ITEMS = [
     </nav>
 
     <section id="tips-aid" class="tips-section">
-      <h2>一、卡住时先做三件事</h2>
+      <h2>一、卡住：先救场</h2>
+      <p class="tips-lead">先做一件，把空白填上。</p>
       <div class="tips-grid">
         <article class="tips-card">
           <span class="tips-step-no">01</span>
@@ -201,47 +204,23 @@ const JUMP_ITEMS = [
         <article class="tips-card">
           <span class="tips-step-no">02</span>
           <h3>先抛结论</h3>
-          <p>第一句给判断，别从背景讲起。</p>
+          <p>第一句给判断，别从背景讲起。结论怎么展开，看第二节。</p>
           <p class="tips-quote">「我的结论是 A，理由有两点。」</p>
         </article>
         <article class="tips-card">
           <span class="tips-step-no">03</span>
           <h3>降级，不沉默</h3>
-          <p>答不上来按三档退：完整答 → 部分答 → 经验迁移。</p>
-          <p class="tips-quote">「这块我没在生产环境落地过，但我做过 A，思路是……」</p>
+          <p>按三档退：完整答 → 部分答 → 经验迁移。</p>
+          <p class="tips-quote">「这块我没在生产环境落地过，按我的理解是……，偏了您纠正我。」</p>
         </article>
       </div>
     </section>
 
     <section id="tips-framework" class="tips-section">
-      <h2>二、三个框架</h2>
-      <div class="real-tabs">
-        <button
-          v-for="framework in FRAMEWORKS"
-          :key="framework.id"
-          type="button"
-          class="real-tab"
-          :class="{ active: activeFramework === framework.id }"
-          @click="activeFramework = framework.id"
-        >
-          {{ framework.name }}
-        </button>
-      </div>
-      <article class="tips-frame-body">
-        <p class="tips-fit">适用：{{ frameworkOf(activeFramework).fit }}</p>
-        <p class="tips-label">填空模板</p>
-        <p class="tips-template">{{ frameworkOf(activeFramework).template }}</p>
-        <p class="tips-label">示例</p>
-        <p class="tips-example">{{ frameworkOf(activeFramework).example }}</p>
-        <p class="tips-pitfall"><strong>别踩：</strong>{{ frameworkOf(activeFramework).pitfall }}</p>
-      </article>
-    </section>
-
-    <section id="tips-thinking" class="tips-section">
-      <h2>三、从听题到开口</h2>
-      <p class="tips-lead">3 秒内说出第一句。</p>
+      <h2>二、选框架：先听题型</h2>
+      <p class="tips-lead">题型决定框架，别临场发明。</p>
       <ol class="tips-steps">
-        <li v-for="(step, index) in THINKING_STEPS" :key="step.title">
+        <li v-for="(step, index) in FRAMING_STEPS" :key="step.title">
           <span class="tips-step-no">{{ String(index + 1).padStart(2, "0") }}</span>
           <div>
             <strong>{{ step.title }}</strong>
@@ -266,10 +245,46 @@ const JUMP_ITEMS = [
           </tr>
         </tbody>
       </table>
+
+      <div class="real-tabs">
+        <button
+          v-for="framework in FRAMEWORKS"
+          :key="framework.id"
+          type="button"
+          class="real-tab"
+          :class="{ active: activeFramework === framework.id }"
+          @click="activeFramework = framework.id"
+        >
+          {{ framework.name }}
+        </button>
+      </div>
+      <article class="tips-frame-body">
+        <p class="tips-fit">适用：{{ frameworkOf(activeFramework).fit }}</p>
+        <p class="tips-label">填空模板</p>
+        <p class="tips-template">{{ frameworkOf(activeFramework).template }}</p>
+        <p class="tips-label">示例</p>
+        <p class="tips-example">{{ frameworkOf(activeFramework).example }}</p>
+        <p class="tips-pitfall"><strong>别踩：</strong>{{ frameworkOf(activeFramework).pitfall }}</p>
+      </article>
+    </section>
+
+    <section id="tips-thinking" class="tips-section">
+      <h2>三、开口：3 秒内出声</h2>
+      <p class="tips-lead">骨架有了，第一句照着模板起头。</p>
+      <ol class="tips-steps">
+        <li v-for="(step, index) in OPENING_STEPS" :key="step.title">
+          <span class="tips-step-no">{{ String(index + 1).padStart(2, "0") }}</span>
+          <div>
+            <strong>{{ step.title }}</strong>
+            <p>{{ step.detail }}</p>
+          </div>
+        </li>
+      </ol>
     </section>
 
     <section id="tips-speaking" class="tips-section">
-      <h2>四、表达不磕巴</h2>
+      <h2>四、展开：句子短、有路标</h2>
+      <p class="tips-lead">第二句开始，按下面的节奏把点铺开。</p>
       <div class="tips-grid tips-grid-2">
         <article class="tips-card">
           <h3>句子要短</h3>
@@ -304,23 +319,18 @@ const JUMP_ITEMS = [
         </tbody>
       </table>
 
-      <div class="tips-grid tips-grid-2">
-        <article class="tips-card">
-          <h3>被追问 / 被打断</h3>
-          <p>先接住关注点，再补内容，别从头重讲。</p>
-          <p class="tips-quote">「您关注的是 X 这点，我补充一句……」</p>
-        </article>
-        <article class="tips-card">
-          <h3>确实不确定</h3>
-          <p>说出不确定，再给推断依据。</p>
-          <p class="tips-quote">「这块我没把握，按我的理解是……，如果理解偏了您纠正我。」</p>
-        </article>
-      </div>
+      <article class="tips-card">
+        <h3>被打断 / 被追问</h3>
+        <p>先接住关注点，再补内容，别从头重讲。</p>
+        <p class="tips-quote">「您关注的是 X 这点，我补充一句……」</p>
+      </article>
     </section>
 
     <section id="tips-sample" class="tips-section">
-      <h2>五、同一道题两种说法</h2>
-      <p class="tips-lead">题目：接口要新增字段，你怎么保证不影响历史数据和老调用方？</p>
+      <h2>五、对照：同一题两种说法</h2>
+      <p class="tips-lead">
+        题目：接口要新增字段，怎么保证不影响历史数据和老调用方？两种说法都用「结论先行」，切换看差别。
+      </p>
       <div class="real-tabs">
         <button
           v-for="sample in SAMPLES"
@@ -342,7 +352,8 @@ const JUMP_ITEMS = [
     </section>
 
     <section id="tips-practice" class="tips-section">
-      <h2>六、一题练三遍</h2>
+      <h2>六、练习：一题三遍</h2>
+      <p class="tips-lead">用第四节的节奏重答，回听时按清单找卡点。</p>
       <ol class="tips-steps">
         <li v-for="(step, index) in PRACTICE_STEPS" :key="step.title">
           <span class="tips-step-no">{{ String(index + 1).padStart(2, "0") }}</span>
