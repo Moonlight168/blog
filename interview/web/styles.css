@@ -386,8 +386,7 @@ main { height: calc(100vh - 72px); }
 .tips-card h3 { margin: 8px 0; color: #173f36; font-size: 15px; }
 .tips-card p { margin: 0 0 8px; color: #4a5450; font-size: 13px; line-height: 1.75; }
 .tips-step-no { color: #b17c25; font: 600 12px ui-monospace, monospace; letter-spacing: .06em; }
-.tips-quote { margin: 8px 0; padding: 9px 12px; border-left: 3px solid #e4c276; border-radius: 0 8px 8px 0; background: #fffaf0; color: #4a5450; font-size: 12.5px; line-height: 1.7; }
-.tips-why { margin: 0; color: #8b9390; font-size: 12px; line-height: 1.6; }
+.tips-quote { margin: 8px 0 0; padding: 9px 12px; border-left: 3px solid #e4c276; border-radius: 0 8px 8px 0; background: #fffaf0; color: #4a5450; font-size: 12.5px; line-height: 1.7; }
 .tips-frame-body { margin-top: 14px; padding: 20px 22px; border: 1px solid #dedbd1; border-radius: 14px; background: #fffefa; }
 .tips-fit { margin: 0 0 14px; color: #79827f; font-size: 12px; }
 .tips-label { margin: 0 0 6px; color: #a06d16; font-size: 11px; font-weight: 700; letter-spacing: .08em; }
