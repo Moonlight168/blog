@@ -4,10 +4,16 @@ body { margin: 0; min-width: 320px; }
 a { color: inherit; text-decoration: none; }
 .shell { min-height: 100vh; background: radial-gradient(circle at 12% 8%, #fff 0, transparent 27%), #f4f2eb; }
 .topbar { height: 72px; padding: 0 34px; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid #ddd9cc; background: rgba(249,248,243,.88); backdrop-filter: blur(16px); }
-.brand { display: flex; align-items: center; gap: 12px; }
+.brand { display: flex; align-items: center; gap: 12px; flex: none; }
 .brand-mark { width: 36px; height: 36px; display: block; border-radius: 10px; box-shadow: 0 4px 12px rgba(23, 63, 54, .16); }
-.brand strong, .brand small { display: block; }.brand small { color: #76807c; margin-top: 2px; font-size: 11px; }
-nav { display: flex; gap: 8px; } nav a { padding: 9px 15px; border-radius: 9px; color: #65706c; } nav a.router-link-active { color: #173f36; background: #e4ebe5; font-weight: 700; }
+.brand strong, .brand small { display: block; white-space: nowrap; }.brand small { color: #76807c; margin-top: 2px; font-size: 11px; }
+nav { display: flex; gap: 8px; } nav a { padding: 9px 15px; border-radius: 9px; color: #65706c; white-space: nowrap; } nav a.router-link-active { color: #173f36; background: #e4ebe5; font-weight: 700; }
+/* 7 个导航项在 851~1050px 会挤成两行，这段区间改用紧凑间距；再窄就交给手机端横向滚动 */
+@media (max-width: 1050px) and (min-width: 851px) {
+  .topbar { padding: 0 20px; }
+  nav { gap: 4px; }
+  nav a { padding: 8px 10px; font-size: 13.5px; }
+}
 main { height: calc(100vh - 72px); }
 /* 配置面板给足宽度：简历名（如「李四-销售工程师-清新风格-27届」）不能被挤成省略号 */
 /* 行高必须 minmax(0, 1fr)：网格行的最小尺寸默认取内容高度，
