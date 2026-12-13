@@ -51,7 +51,7 @@ const durationMinutes = ref(30);
 /** 0 表示不限时；题数按时长折算，直接写在选项上，选时长时就知道本场大概几题 */
 const DURATION_OPTIONS = [
   { label: "不限时", value: 0 },
-  ...[15, 30, 45, 60, 90].map((minutes) => ({ label: `${minutes} 分钟`, value: minutes })),
+  ...[15, 30, 45].map((minutes) => ({ label: `${minutes} 分钟`, value: minutes })),
 ].map((option) => ({ label: `${option.label}（${questionLimitOf(option.value)} 题）`, value: option.value }));
 const session = ref<Session | null>(null);
 const messages = ref<Message[]>([]);
