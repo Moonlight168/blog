@@ -8,6 +8,7 @@ export const router = createRouter({
     { path: "/self-intro", component: () => import("./pages/SelfIntro.vue") },
     { path: "/history", component: () => import("./pages/InterviewHistory.vue") },
     { path: "/history/:id", component: () => import("./pages/InterviewHistoryDetail.vue") },
+    { path: "/tips", component: () => import("./pages/InterviewTips.vue") },
     { path: "/real-interview/:id", component: () => import("./pages/RealInterviewDetail.vue") },
     { path: "/review", component: () => import("./pages/Review.vue") },
     { path: "/retrieval", component: () => import("./pages/RetrievalPreview.vue") },

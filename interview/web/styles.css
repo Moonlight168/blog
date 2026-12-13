@@ -366,6 +366,69 @@ main { height: calc(100vh - 72px); }
 .channel-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin-bottom: 30px; }.channel-col { min-width: 0; padding: 16px 18px; border: 1px solid #dedbd1; border-radius: 14px; background: #fffefa; }.channel-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }.channel-empty { margin: 0; font-size: 12px; }
 .hit-list { margin: 0; padding-left: 18px; }.hit-list li { margin-bottom: 9px; }.hit-title { display: block; font-weight: 600; color: #2d3833; line-height: 1.5; }.hit-score { color: #a06d16; font: 600 11px ui-monospace, monospace; }.hit-path { display: block; color: #9aa29f; font-size: 11px; word-break: break-all; }
 .retrieval-h2 { margin: 0 0 12px; font-size: 15px; }.fused-list { margin: 0; padding: 0; list-style: none; }.fused-list li { display: grid; grid-template-columns: 30px 1fr; gap: 12px; padding: 14px 16px; margin-bottom: 8px; border: 1px solid #dedbd1; border-radius: 12px; background: #fffefa; }.fused-rank { color: #b17c25; font: 20px Georgia, serif; }.fused-meta { display: flex; align-items: center; gap: 8px; margin-top: 5px; flex-wrap: wrap; }
+/* 面试技巧：以阅读为主，顺序是「卡住急救 → 框架 → 拆题 → 表达 → 对照 → 练习」 */
+.tips-page { max-width: 1040px; margin: auto; }
+.tips-jump { display: flex; flex-wrap: wrap; gap: 8px; margin: 18px 0 30px; }
+.tips-jump button { padding: 6px 14px; border: 1px solid #e6e2d8; border-radius: 999px; background: #fffefa; color: #6b7671; font: inherit; font-size: 12px; cursor: pointer; transition: .15s ease; }
+.tips-jump button:hover { border-color: #c8dcd4; background: #f3f8f5; color: #173f36; }
+.tips-section { margin: 0 0 42px; scroll-margin-top: 18px; }
+.tips-section > h2 { margin: 0 0 6px; font-family: Georgia, "STSong", serif; font-size: 21px; color: #1f2b27; }
+.tips-lead { margin: 0 0 16px; color: #79827f; font-size: 13px; line-height: 1.7; }
+.tips-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.tips-grid-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: 14px; }
+.tips-card { min-width: 0; padding: 18px 20px; border: 1px solid #dedbd1; border-radius: 14px; background: #fffefa; }
+.tips-card h3 { margin: 8px 0; color: #173f36; font-size: 15px; }
+.tips-card p { margin: 0 0 8px; color: #4a5450; font-size: 13px; line-height: 1.75; }
+.tips-step-no { color: #b17c25; font: 600 12px ui-monospace, monospace; letter-spacing: .06em; }
+.tips-quote { margin: 8px 0; padding: 9px 12px; border-left: 3px solid #e4c276; border-radius: 0 8px 8px 0; background: #fffaf0; color: #4a5450; font-size: 12.5px; line-height: 1.7; }
+.tips-why { margin: 0; color: #8b9390; font-size: 12px; line-height: 1.6; }
+.tips-frame-body { margin-top: 14px; padding: 20px 22px; border: 1px solid #dedbd1; border-radius: 14px; background: #fffefa; }
+.tips-fit { margin: 0 0 14px; color: #79827f; font-size: 12px; }
+.tips-label { margin: 0 0 6px; color: #a06d16; font-size: 11px; font-weight: 700; letter-spacing: .08em; }
+.tips-template { margin: 0 0 16px; padding: 14px 16px; border: 1px solid #c8dcd4; border-radius: 10px; background: #f3f8f5; color: #173f36; font-size: 13.5px; line-height: 1.85; }
+.tips-example { margin: 0 0 16px; color: #3f4a46; font-size: 13.5px; line-height: 1.85; }
+.tips-pitfall { margin: 0; padding-top: 12px; border-top: 1px solid #f0ede4; color: #6b7671; font-size: 12.5px; line-height: 1.7; }
+.tips-pitfall strong { color: #173f36; }
+.tips-steps { margin: 0 0 18px; padding: 0; list-style: none; display: grid; gap: 10px; }
+.tips-steps li { display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 12px; padding: 14px 16px; border: 1px solid #dedbd1; border-radius: 12px; background: #fffefa; }
+.tips-steps strong { display: block; margin-bottom: 4px; color: #173f36; font-size: 14px; }
+.tips-steps p { margin: 0; color: #56615d; font-size: 13px; line-height: 1.75; }
+.tips-table { width: 100%; margin: 0 0 16px; border-collapse: collapse; border: 1px solid #e6e2d8; border-radius: 12px; overflow: hidden; background: #fffefa; font-size: 12.5px; }
+.tips-table th, .tips-table td { padding: 9px 14px; border-top: 1px solid #f0ede4; text-align: left; line-height: 1.6; overflow-wrap: anywhere; }
+.tips-table th { border-top: 0; background: #f5f3ec; color: #48534f; font-size: 11px; letter-spacing: .04em; }
+.tips-table td { color: #56615d; vertical-align: top; }
+.tips-table td.tips-table-key { color: #173f36; font-weight: 600; white-space: nowrap; }
+.tips-table td.tips-table-bad { color: #a8a29a; text-decoration: line-through; }
+.tips-list { margin: 0; padding-left: 18px; color: #4a5450; font-size: 13px; line-height: 1.8; }
+.tips-list li { margin-bottom: 4px; }
+.tips-list li:last-child { margin-bottom: 0; }
+.tips-compare-card { margin-top: 14px; padding: 20px 22px; border: 1px solid #c8dcd4; border-radius: 14px; background: #f7fbf8; }
+.tips-compare-card.bad { border-color: #e8c4c4; background: #fdf6f5; }
+.tips-compare-text { margin: 0 0 12px; color: #3c4642; font-size: 13.5px; line-height: 1.9; }
+.tips-compare-card.bad .tips-compare-text { color: #8a6a66; }
+.tips-checklist { margin-top: 16px; padding: 18px 20px; border: 1px solid #e4c276; border-radius: 14px; background: #fffaf0; }
+.tips-check-item { display: flex; align-items: flex-start; gap: 9px; padding: 5px 0; color: #4a5450; font-size: 13px; line-height: 1.7; cursor: pointer; }
+.tips-check-item input { flex: none; width: 15px; height: 15px; margin: 4px 0 0; accent-color: #173f36; cursor: pointer; }
+.tips-check-item input:checked + span { color: #a8a29a; text-decoration: line-through; }
+.tips-cta { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px; }
+.tips-cta-link { padding: 8px 16px; border: 1px solid #173f36; border-radius: 9px; background: #173f36; color: #f6d679; font-size: 13px; }
+.tips-cta-link:hover { background: #1f5548; }
+.tips-cta-link + .tips-cta-link { border-color: #dfddd5; background: #fff; color: #173f36; }
+.tips-cta-link + .tips-cta-link:hover { background: #f3f8f5; }
+
+@media (max-width: 850px) {
+  .tips-page { max-width: none; }
+  .tips-grid, .tips-grid-2 { grid-template-columns: 1fr; }
+  .tips-section { margin-bottom: 32px; }
+  .tips-section > h2 { font-size: 18px; }
+  .tips-frame-body, .tips-compare-card, .tips-card { padding: 16px; }
+  .tips-jump { gap: 6px; margin: 14px 0 22px; }
+  .tips-jump button { padding: 5px 11px; font-size: 11.5px; }
+  .tips-table { font-size: 12px; }
+  .tips-table th, .tips-table td { padding: 8px 10px; }
+  .tips-table td.tips-table-key { white-space: normal; }
+}
+
 @media (max-width: 850px) { .topbar { padding: 0 16px; }
 /* 窄屏也让两个面板各滚各的、聊天头保持固定：把整屏高度按比例切给配置栏和聊天区，
    多出来的各自内部滚，谁也不会把整页撑长。minmax(0, …) 是关键——少了它，
