@@ -234,6 +234,8 @@ test("简历深挖：不选目标岗位时不注入 JD，只按所选板块出�
     const messages = lastBody().messages;
     assert.ok(!JSON.stringify(messages).includes("LangGraph"), "简历深挖不该带 JD 正文");
     assert.match(String(messages[0].content), /实习与项目经历/, "项目方向要限定在实习/项目板块");
+    assert.match(String(messages[0].content), /一次只问一件事/, "一题只推进一件事，别把评估/做法/取舍挤在一问里");
+    assert.match(String(messages[0].content), /假设场景/, "问经历不许用假设场景顶替真实做过的那一次");
   });
 });
 
