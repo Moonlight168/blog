@@ -12,6 +12,7 @@ interface Framework {
   id: FrameworkId;
   name: string;
   fit: string;
+  what: string;
   template: string;
   example: string;
   pitfall: string;
@@ -22,6 +23,7 @@ const FRAMEWORKS: Framework[] = [
     id: "conclusion",
     name: "结论先行",
     fit: "技术选型、优缺点、「你怎么理解 X」",
+    what: "先给判断，再列两条依据，最后落到做法。",
     template: "我的看法是【结论】。原因有两点：第一【依据】，第二【依据】。所以在这个场景我会选【做法】。",
     example:
       "我会选 Redis 做缓存。一是这块读多写少，命中率能到 90% 以上；二是团队已有现成集群，接入成本低。所以先上 Redis，热点数据再考虑本地缓存。",
@@ -29,9 +31,10 @@ const FRAMEWORKS: Framework[] = [
   },
   {
     id: "star",
-    name: "STAR 讲经历",
-    fit: "项目经历、行为面、「你遇到过什么困难」",
-    template: "背景【一句话】→ 我的任务【负责哪块、约束是什么】→ 我做的动作【为什么这么做】→ 结果【数字】+ 一句反思。",
+    name: "讲经历（STAR）",
+    fit: "项目经历、行为面、「你做过什么」「遇到什么困难」",
+    what: "STAR 是四段式：S 背景、T 任务、A 动作、R 结果。项目题按这四段讲：背景和任务各一句，动作讲为什么，结果带数字。",
+    template: "S 背景【一句话】→ T 任务【你负责哪块、约束是什么】→ A 动作【做了什么、为什么这么做】→ R 结果【数字】+ 一句反思。",
     example:
       "S 后台导入客户资料一直靠人工整理 Excel。T 你负责把导入做成批量任务。A 数据量大就分批写库、失败行单独回滚。R 单次导入从 20 分钟降到 2 分钟。",
     pitfall: "背景别超过 20%，结果必须带数字。",
@@ -40,6 +43,7 @@ const FRAMEWORKS: Framework[] = [
     id: "tradeoff",
     name: "问题-方案-取舍",
     fit: "设计题、踩坑题、「如果让你做你会怎么做」",
+    what: "先说核心矛盾，再给方案，最后讲代价和兜底。",
     template: "核心矛盾是【冲突点】。我的方案是【做法】，因为它解决了【X】。代价是【取舍】，所以用【兜底】补上。",
     example:
       "缓存和一致性是矛盾的两头。我选先更新数据库再删缓存，因为实现简单、出错概率低；代价是可能短暂脏读，所以给缓存加过期时间兜底。",
@@ -108,7 +112,7 @@ interface TopicSignal {
 
 const TOPIC_SIGNALS: TopicSignal[] = [
   { type: "方案 / 设计", signal: "怎么设计、如何实现、你会怎么做", framework: "问题-方案-取舍" },
-  { type: "经历 / 行为", signal: "你做过、遇到过、怎么解决的", framework: "STAR" },
+  { type: "项目 / 经历", signal: "做过什么、怎么做的、遇到什么困难", framework: "讲经历（STAR）" },
   { type: "判断 / 对比", signal: "优缺点、选哪个、你怎么理解", framework: "结论先行" },
   { type: "原理", signal: "为什么、底层是怎么实现的", framework: "结论 → 机制 → 边界" },
 ];
@@ -260,6 +264,8 @@ const JUMP_ITEMS = [
       </div>
       <article class="tips-frame-body">
         <p class="tips-fit">适用：{{ frameworkOf(activeFramework).fit }}</p>
+        <p class="tips-label">是什么</p>
+        <p class="tips-what">{{ frameworkOf(activeFramework).what }}</p>
         <p class="tips-label">填空模板</p>
         <p class="tips-template">{{ frameworkOf(activeFramework).template }}</p>
         <p class="tips-label">示例</p>
