@@ -12,13 +12,15 @@ const props = defineProps<{ html: string; file: string; title?: string }>();
 
 /** A4 在 96dpi 下的宽度：先按它排版再缩放，手机上看到的版式不会塌成一列 */
 const PAGE_WIDTH = 794;
+/** iframe 高度为 0 时量不到内容高度，先用 A4 比例撑开，再由 measure 校正 */
+const A4_HEIGHT = Math.round((PAGE_WIDTH * 297) / 210);
 /** 图片比 load 事件晚一拍才撑开版式，加载后补量一次高度 */
 const REMEASURE_DELAY_MS = 120;
 
 const host = ref<HTMLDivElement | null>(null);
 const frame = ref<HTMLIFrameElement | null>(null);
 const scale = ref(1);
-const pageHeight = ref(0);
+const pageHeight = ref(A4_HEIGHT);
 
 /** 相对路径的图片指向简历目录，iframe 不认识这个目录，换成接口地址 */
 function assetUrl(name: string): string {
@@ -48,12 +50,22 @@ function fit() {
 function measure() {
   const doc = frame.value?.contentDocument;
   if (!doc?.body) return;
-  pageHeight.value = Math.max(doc.body.scrollHeight, doc.documentElement.scrollHeight);
+  const height = Math.max(doc.body.scrollHeight, doc.documentElement.scrollHeight);
+  // 量到 0 说明内容还没排出来，保留当前高度，免得整页塌成一条线
+  if (height > 0) pageHeight.value = height;
+}
+
+/** 照片、头像比 load 事件晚到，加载完再量一次，否则底部会被截掉 */
+function remeasureOnImages() {
+  frame.value?.contentDocument?.querySelectorAll("img").forEach((image) => {
+    if (!image.complete) image.addEventListener("load", measure, { once: true });
+  });
 }
 
 function onLoad() {
   fit();
   measure();
+  remeasureOnImages();
   window.setTimeout(measure, REMEASURE_DELAY_MS);
 }
 
