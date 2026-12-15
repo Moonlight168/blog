@@ -28,7 +28,7 @@ test("收到响应头但正文挂起时仍会超时", async (t) => {
       streams.push(controller);
       init.signal!.addEventListener("abort", () => controller.error(new DOMException("timeout", "AbortError")), { once: true });
     } });
-    setImmediate(() => t.mock.timers.tick(60_001));
+    setImmediate(() => t.mock.timers.tick(180_001));
     return new Response(body);
   });
   const agent = new InterviewAgent({ config: { baseUrl: "https://fake.test", apiKey: "test", model: "fake" }, questionIndex: { topics: () => [] } });
@@ -502,4 +502,16 @@ test("压根没有对象就报错，别硬编一个空的出来", () => {
 
 test("对象没闭合要说清楚，而不是抛一句看不懂的解析错", () => {
   assert.throws(() => parseJson('{"action":"answer"'), /不完整/);
+});
+
+test("项目经历题允许基础业务与表字段细节，不编造标准答案", async () => {
+  const session = makeSession({ mode: "jd", jdPath: "", resumeFocus: "project" });
+  await withStubbedChat({ title: "你负责的模块用了哪些核心表？", standardAnswer: "回答框架", topic: "数据库" }, async (agent, body) => {
+    await agent.generateQuestion({ session });
+    const system = String((body().messages as Array<{ content: string }>)[0].content);
+    assert.match(system, /核心表/);
+    assert.match(system, /关键字段/);
+    assert.match(system, /允许介绍项目基本信息/);
+    assert.match(system, /未知的真实表名/);
+  });
 });

@@ -20,6 +20,7 @@ import { DocumentEditorAgent } from "../../server/agent/editor.ts";
  */
 
 interface Decoy {
+  close: () => Promise<void>;
   baseUrl: string;
   /** 已收到的请求数 */
   requests: () => number;
@@ -51,6 +52,10 @@ async function hangingModel(t: TestContext): Promise<Decoy> {
   return {
     baseUrl: `http://127.0.0.1:${port}/v1`,
     requests: () => requests,
+    close: () => new Promise<void>((resolve, reject) => {
+      server.closeAllConnections();
+      server.close((error) => error ? reject(error) : resolve());
+    }),
     waitForRequest: () => arrived,
   };
 }
@@ -113,6 +118,7 @@ test("中断之后这份文档还能再改 —— 锁必须释放", async (t) =>
   await model.waitForRequest();
   controller.abort();
   await assert.rejects(first);
+  await model.close();
 
   // 第二次：用一个**没被中断**的 signal，才会真的走到并发锁那一步
   // （revise 里 throwIfAborted 在锁检查之前，预中断的调用永远测不到锁）

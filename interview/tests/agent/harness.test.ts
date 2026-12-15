@@ -18,7 +18,6 @@ import {
   createReadTool,
   createWriteTool,
   estimateContextTokens,
-  loadSkills,
   prepareCompaction,
   shouldCompact,
 } from "@earendil-works/pi-agent-core";
@@ -138,20 +137,4 @@ test("压缩三件套能在真实 entry 上跑通", async (t) => {
   const prepared = prepareCompaction(entries, DEFAULT_COMPACTION_SETTINGS);
   assert.equal(prepared.ok, true, "真实 entry 应当能准备出压缩方案");
   assert.ok(prepared.ok && prepared.value && "messagesToSummarize" in prepared.value);
-});
-
-test("loadSkills 要求目录名 == frontmatter 的 name", async (t) => {
-  const { root, env, context } = await makeHarness(t);
-
-  fs.mkdirSync(path.join(root, "prompts", "interviewer"), { recursive: true });
-  fs.writeFileSync(
-    path.join(root, "prompts", "interviewer", "SKILL.md"),
-    "---\nname: interviewer\ndescription: 面试官规则\n---\n\n一次只出一道题。\n",
-  );
-
-  const loaded = await loadSkills(env, [path.join(root, "prompts")], context);
-
-  assert.equal(loaded.skills.length, 1);
-  assert.equal(loaded.diagnostics.length, 0, `不该有告警：${JSON.stringify(loaded.diagnostics)}`);
-  assert.equal(loaded.skills[0].name, "interviewer");
 });

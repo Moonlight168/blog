@@ -63,7 +63,7 @@ export function statLabel(averageScore: number | null, questionCount: number, ar
 }
 
 /**
- * 评分档位——⚠️ 必须与 interview/prompts/interviewer/SKILL.md 里的「评分标准」保持一致。
+ * 评分档位——⚠️ 必须与 interview/prompts/interview/rules.md 里的「评分标准」保持一致。
  * 那边是给模型看的规则（随规则快照注入提示词），这边只是给界面展示用的副本。
  * 改档位时两处都要改，否则界面显示的档位会和实际评分口径对不上。
  */

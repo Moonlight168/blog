@@ -1,3 +1,4 @@
+import { renderPrompt } from "../../infra/prompts.ts";
 import { apiUrl } from "../../infra/config/index.ts";
 import { MAX_PROSE_LINES, normalizeAnchor } from "../archive/format.ts";
 import { friendlyNetworkError, httpStatusHint } from "../../infra/network.ts";
@@ -45,20 +46,25 @@ const SMALL_JSON_MAX_TOKENS = 512;
 /** 判重的候选列表更长，推理型模型容易把预算花在思考上，正文为空 */
 const DUPLICATE_MAX_TOKENS = 1_200;
 
+/** 出题和整卷生成比短 JSON 判断慢，按任务给足读取响应体的时间。 */
+const CHAT_TIMEOUT_MS: Record<string, number> = {
+  question: 120_000,
+  question_hr: 120_000,
+  paper: 180_000,
+  outline: 120_000,
+};
+
 /**
  * 候选人定位：应届生 / 初级工程师。
  * 题目以校招和初级面试的常见问题为主，不为了显得专业去考源码、冷门 API 或复杂架构。
  */
-const DIFFICULTY_GUIDE = `候选人定位是应届生或初级工程师，题目难度控制在「能通过大部分校招/初级工程师面试」的常见问题：`
-  + `优先考基础概念、典型用法、常见区别和常见坑；`
-  + `不考源码级实现、冷门 API、极端性能调优、复杂架构选型，也不要出需要多年实战经验才能答的题；`
-  + `题目要具体、能在一两分钟内答完，不要为了难而难。\n`;
+const DIFFICULTY_GUIDE = renderPrompt("interview/difficulty-guide");
 
 /** 只带已经问过的标题，提醒出题避免重复。 */
 function askedBlock(session: SessionWithFocus): string {
   const asked = (session.askedQuestions ?? []).filter(Boolean);
   if (!asked.length) return "";
-  return `已经问过的题目（不要重复，也不要换汤不换药地改问法）：\n${asked.map((title) => `- ${title}`).join("\n")}\n`;
+  return renderPrompt("interview/asked#main", { v1: asked.map((title) => `- ${title}`).join("\n") });
 }
 
 /** 把「本轮只考哪个考点」写进提示词；第二轮起要求换角度深挖，而不是再问一遍同一个事实 */
@@ -68,25 +74,18 @@ function focusBlock(next: Focus | undefined): string {
   const phase = next.phase === "basics" ? "基础知识（八股）"
     : next.phase === "view" ? "开放看法"
       : next.phase === "project" ? "项目经历" : "";
-  return `本轮要考察的考点（第 ${next.index}/${next.total} 个${round}）${phase ? `［${phase}］` : ""}：${next.label}\n`
-    + (next.section ? `出自简历板块：${next.section}\n` : "")
-    + (next.intent ? `考察意图：${next.intent}\n` : "")
-    + ((next.round ?? 1) > 1 ? `这个考点前面已经问过一轮，这次换一个常见的使用场景或对比角度，不要再问同一个事实性问题，也不要超出应届生/初级范围。\n` : "")
-    + `只围绕这一个考点出题，不要跳到别的板块。\n`;
+  return renderPrompt("interview/focus#main", { v1: next.index, v2: next.total, v3: round, v4: phase ? `［${phase}］` : "", v5: next.label, v6: next.section ? renderPrompt("interview/focus#yes", { v1: next.section }) : "", v7: next.intent ? renderPrompt("interview/focus#yes-2", { v1: next.intent }) : "", v8: (next.round ?? 1) > 1 ? renderPrompt("interview/focus#yes-3") : "" });
 }
 
 /** 把本轮要覆盖的多个考点写成清单（书面测评一次出多题时用） */
 function focusListBlock(list: Focus[] = []): string {
   if (!list.length) return "";
-  return `本轮要覆盖的考点（每题一个、按顺序，不要重复）：\n`
-    + list.map((item) => `${item.index}. ${item.label}${item.intent ? `——${item.intent}` : ""}`).join("\n") + "\n";
+  return renderPrompt("interview/focus-list#main", { v1: list.map((item) => `${item.index}. ${item.label}${item.intent ? `——${item.intent}` : ""}`).join("\n") });
 }
 
 /** 有考点计划时只发该考点相关的那一段简历；没有就退回整篇 */
 function resumeBlock(session: SessionWithFocus): string {
-  return session.resumeSnippet
-    ? `简历相关段落：\n${session.resumeSnippet}\n`
-    : `简历摘要：${session.resumeExcerpt}\n`;
+  return renderPrompt("interview/resume-context#main", { v1: session.resumeSnippet ? renderPrompt("interview/resume-context#yes", { v1: session.resumeSnippet }) : renderPrompt("interview/resume-context#no", { v1: session.resumeExcerpt }) });
 }
 
 /**
@@ -94,28 +93,20 @@ function resumeBlock(session: SessionWithFocus): string {
  * 不同场景给不同骨架，并要求核心点少、句子完整、方便记忆。
  */
 function answerSceneBlock(session: SessionWithFocus, phase?: Focus["phase"]): string {
-  const readable = `可读性要求：一级要点尽量少，每条主句只讲一件事、尽量短；`
-    + `每条二级补充只写一个事实、命令或例子，尽量简短，不要用分号把多个概念挤在一行。\n`
-    + `反例（太挤）：1. **对象与 GC**：新对象先在 Eden 分配，Survivor 间复制，达到年龄阈值后晋升老年代\n`
-    + `正例（清楚）：1. **对象分配**：新对象先进入 Eden\n   - 存活对象在 Survivor 间复制，年龄达标后晋升老年代\n`;
+  const readable = renderPrompt("interview/answer-style#readable");
   // 八股口径：岗位定制的第一阶段与简历深挖的技能方向共用同一套写法
   if (session.mode === "jd" && (phase === "basics" || (isResumeDeepDive(session) && session.resumeFocus !== "project"))) {
-    return `答案按面试现场口述来写：先给结论，再讲 2 到 3 个关键点（原理、区别），最后落到一个典型场景或坑；`
-      + `每个要点写成能直接说出口的完整短句，核心点不超过 3 个，方便记忆。\n` + readable;
+    return renderPrompt("interview/answer-style#main", { v1: readable });
   }
   // 岗位定制最后阶段考看法：讲自己的判断和理由，不背概念
   if (session.mode === "jd" && phase === "view") {
-    return `答案像面试现场谈自己的判断：先亮观点，再给两三条理由或例子，最后收一句结论；`
-      + `不要背概念、不要堆知识点清单；每个要点写成能直接说出口的完整短句。\n` + readable;
+    return renderPrompt("interview/answer-style#2", { v1: readable });
   }
   if (session.mode === "jd") {
     // 重写标准答案时拿不到本轮考点，这里兼容项目题与八股题两种口径
-    return `答案按面试现场口述来写：先给结论，再讲 2 到 3 个关键点；`
-      + `讲项目经历时按“背景一句 → 我的做法 → 为什么这么选 → 结果”组织，讲知识点时讲原理、区别与典型用法；`
-      + `每个要点写成能直接说出口的完整短句，核心点不超过 3 个，方便记忆。\n` + readable;
+    return renderPrompt("interview/answer-style#3", { v1: readable });
   }
-  return `答案像候选人当场回答：先给结论，再展开 2 到 3 个关键点；`
-    + `每个要点写成能直接说出口的完整短句，方便记忆。\n` + readable;
+  return renderPrompt("interview/answer-style#4", { v1: readable });
 }
 
 /**
@@ -137,9 +128,9 @@ export function isResumeDeepDive(session: SessionWithFocus): boolean {
 function resumeScopeBlock(session: SessionWithFocus): string {
   if (!isResumeDeepDive(session)) return "";
   if (session.resumeFocus === "project") {
-    return `本次只考察候选人简历里的「实习与项目经历」部分，其他板块不要问。\n`;
+    return renderPrompt("interview/resume-scope#main");
   }
-  return `本次只考察候选人简历里的「专业技能」部分，出知识点/原理题（八股文），不要问具体项目经历或业务场景。\n`;
+  return renderPrompt("interview/resume-scope#2");
 }
 
 /**
@@ -215,7 +206,8 @@ export class InterviewAgent {
     let response;
     let responseText: string;
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 60_000);
+    const timeoutMs = CHAT_TIMEOUT_MS[operation] ?? 60_000;
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
       response = await fetch(url, {
         method: "POST",
@@ -232,7 +224,7 @@ export class InterviewAgent {
       responseText = await response.text();
     } catch (error) {
       if ((error as RetryableError)?.name === "AbortError") {
-        const timeout = new Error("对话模型响应超时，请重试") as RetryableError;
+        const timeout = new Error(`对话模型响应超时（${Math.round(timeoutMs / 1_000)} 秒），请检查模型服务或稍后重试`) as RetryableError;
         timeout.retryable = true;
         throw timeout;
       }
@@ -274,21 +266,8 @@ export class InterviewAgent {
    * 面试官要听的是你怎么把事情讲下来。
    */
   async #generateHrQuestion({ session }: { session: SessionWithFocus }): Promise<unknown> {
-    const system = `你是正在做人事面试（HR 面）的面试官。围绕候选人的简历经历，问一个真实 HR 会问的问题，`
-      + `考经历与做事方式，不问技术细节，比如团队协作、换实习的原因、职业规划、抗压能力这类话题。`
-      + `不编号、不加星标、一次只问一个。\n`
-      + `标准答案写成候选人当场会说的第一人称回答，严格两段：\n`
-      + `第一行——锚点，必须带反引号，照抄这个形状（实测漏过反引号，会被归档校验打回）：\n`
-      + `**锚点**：\`一行要点\`\n`
-      + `反引号里是简短的一行口诀，不是整句话；不要写成“记忆锚点”或别的前缀。\n`
-      + `之后——一段口语，2 到 ${MAX_PROSE_LINES} 行、不分点、不用编号，直接回答，不加旁白也不解释这道题在考什么；\n`
-      + `只讲简历里真有的经历，不编；没有的就如实说没有，再把话题转到自己真做过的事上。\n`
-      + `只返回 JSON：{"title":"以？结尾的问题","prompt":"向候选人展示的问题","standardAnswer":"标准答案"}。`;
-    const user = `面试模式：人事面试（行为面）\n`
-      + (session.jdExcerpt ? `目标岗位 JD 摘要：\n${session.jdExcerpt.slice(0, 2_000)}\n` : "")
-      + resumeBlock(session)
-      + focusBlock(session.nextFocus)
-      + askedBlock(session);
+    const system = renderPrompt("interview/hr-question#system", { v1: MAX_PROSE_LINES });
+    const user = renderPrompt("interview/hr-question#user", { v1: session.jdExcerpt ? renderPrompt("interview/hr-question#user-yes", { v1: session.jdExcerpt.slice(0, 2_000) }) : "", v2: resumeBlock(session), v3: focusBlock(session.nextFocus), v4: askedBlock(session) });
 
     for (let attempt = 1; attempt <= 2; attempt += 1) {
       const result = await this.#json(system, user, CREATIVE_TEMPERATURE, { operation: "question_hr", maxTokens: 1_800 });
@@ -330,81 +309,10 @@ export class InterviewAgent {
     // （实测返回过「Agent 开发：langgraph」），那会新建出一个带前缀的章节文件。
     const scopedChapterNames = (catalog[0]?.chapters ?? []).map((chapter) => chapter.name).join("、");
 
-    const system = `你是面向应届生和初级工程师的中文技术面试官。`
-      + (deepDive
-        ? (session.resumeFocus === "project"
-          ? `围绕简历里的实习与项目经历出一道真实面试口吻的追问：问具体做法、取舍或结果，用来验证经历是否真实，不要问“介绍一下这个项目”。`
-          : `围绕简历「专业技能」里的一个知识点出一道八股题，考原理、区别与场景，不绑定具体项目经历。`)
-        : jdMode
-          ? (phase === "basics"
-            ? `围绕 JD 要求、且简历专业技能里出现的基础知识出一道八股题，考原理、区别与场景，不问项目经历。`
-            : phase === "view"
-              ? `围绕岗位方向出一道看法题，考技术趋势或做事方式的判断，不考语法与实现细节。`
-              : `围绕 JD 强调、简历中值得深挖的点出一道真实面试口吻的追问，问具体做法与取舍。`)
-          : openMode
-            ? `围绕「${session.series}」这个方向岗位上普遍要求的技能，结合候选人简历出一道真实面试口吻的问题。`
-            : `围绕指定章节并结合简历出一道真实面试口吻的问题。`)
-      + DIFFICULTY_GUIDE
-      // 只说「一个核心任务」不够：模型会把评估、做法、取舍叠进同一问，最后评的是记性而不是经历
-      + `不编号、不加星标、一次只问一件事：评估、做法、取舍拆到不同的题里，不要挤在同一问中。`
-      // 格式细节仍以规则快照为准；但只说「按快照写」模型照样写出 20 行的长答案（实测导致归档被跳过），
-      // 所以这里把几条最容易违反的数字约束直接钉死，省掉归档时的重写调用。
-      + `标准答案严格按下方「当前会话规则快照」里的格式写，不要加开场白或额外说明；硬性限制：`
-      + `技术题第一行固定为 **锚点**：\`一行口诀\`，随后 1–6 个“数字. **关键词**：主句”要点（主句 ≤30 字）+ 3 空格缩进的二级补充，含补充在内总计不超过 15 行；`
-      + `软素质题锚点之后写一段口语、不超过 4 行。`
-      + answerSceneBlock(session, phase)
-      // 不点明的话，标准答案会写成「如订单列表按状态分组」这种放之四海皆可的模板，背了也没用
-      + (phase === "view"
-        ? `标准答案写成候选人当场会说的看法：先亮观点，再给两三条理由或例子，不要背概念、不要堆知识点清单；`
-        : skillFocus
-          ? `标准答案讲清这个知识点本身的原理、区别与典型用法，不要绑定具体项目经历，也不要出现“我在项目里…”这类叙述；`
-          : `标准答案用第一人称讲简历里真实做过的事（点名项目名、技术栈或具体业务场景），不要用通用占位示例；`)
-      // 只说「落到简历上」它会写成「对应简历那版…」——站在文档外面讲解，候选人当场没法这么说
-      + `但不要出现“简历”“对应简历那版”这类旁白，也不要解释这道题在考什么，直接给当场能背出来的答案。`
-      // 模型会把 JD 要求的能力直接安到候选人头上（简历没写知识库，却出成“你的检索工具怎么优化召回”），
-      // 候选人只能答“我没做过”，点评又判他答偏 —— 所以选题必须先验简历里有没有这个事实
-      + `题目与标准答案里提到的技术、模块、做法必须能在简历里找到依据：`
-      + `简历写了才问“你是怎么做的”；简历没写的，只能出通用原理题，绝不能编成“你在项目里做了 × 工具 / × 模块”；`
-      // “如果要新增一个字段你会怎么做”听着专业，但候选人只能现编，恰恰验不出经历真假
-      + `问经历只问候选人确实做过的那一次，不要用“如果要做 × 你会怎么评估”这类假设场景顶替；`
-      + `JD 要求但简历没有的经历，不要假装候选人做过，换一个简历里真实的点。`
-      // 候选人指出前提不成立时，标准答案已经错了，不能再按它扣分（点评规则见规则快照）
-      + `候选人若明确说“这个我没做过”，不要在标准答案里补一段他没做过的做法，改为讲清这类问题的通用思路。`
-      + (openMode
-        ? `另外判断这道题该归到哪个章节：topic 必填、不能为空。优先从下面列出的已有章节里原样挑一个——`
-          + `题目同时牵涉两个章节时，挑最贴近的那一个，不要合并两章造一个新名字；`
-          + (jdMode
-            ? `只有确实没有任何已有章节覆盖这道题时才新建，新章节名要简短。`
-              + `series 必须从这些现有知识分类里挑一个最贴近的：${seriesNames.join("、")}。\n`
-              + `各分类已有章节：\n${chapterCatalog}\n`
-              + `只返回 JSON：{"title":"以？结尾的问题","prompt":"向候选人展示的问题","standardAnswer":"标准答案","topic":"章节名","series":"分类名"}。`
-            : // 选「全部」时已有章节只是**归档去处**，不该限制问什么：
-              // 选题依据是「这个方向的岗位普遍要求什么」，库里没有的就新建一个 topic 收下它
-              `本分类下已有的章节没覆盖到的，就为它新建一个 topic。\n`
-              + `注意：出什么题不受已有章节限制——已有章节是归档去处，不是选题范围；`
-              + `选题依据是「这个方向的岗位普遍要求什么技能」，市场常见而库里还没有的，就新建一个简短的 topic 名收下它。\n`
-              + `但别为了新而新：拿不准某个技能算不算这个方向的岗位必备时，宁可不问它。\n`
-              + (scopedChapterNames
-                ? `本分类已有章节（能归进去就归进去）：${scopedChapterNames}\n`
-                : `本分类下还没有章节，这道题直接新建一个。\n`)
-              + `只返回 JSON：{"title":"以？结尾的问题","prompt":"向候选人展示的问题","standardAnswer":"标准答案","topic":"章节名"}。`)
-        : `只返回 JSON：{"title":"以？结尾的问题","prompt":"向候选人展示的问题","standardAnswer":"标准答案"}。`)
-      + (jdExcerpt ? `给了目标岗位 JD 时，优先考察 JD 里强调的能力，不要问与该岗位无关的方向。\n` : "")
-      + resumeScopeBlock(session)
-      + `当前会话规则快照：\n${session.skillSnapshot}`;
+    const system = renderPrompt("interview/question#system", { v1: deepDive ? renderPrompt("interview/question#system-yes", { v1: session.resumeFocus === "project" ? renderPrompt("interview/question#system-yes-yes") : renderPrompt("interview/question#system-yes-no") }) : renderPrompt("interview/question#system-no", { v1: jdMode ? renderPrompt("interview/question#system-no-yes", { v1: phase === "basics" ? renderPrompt("interview/question#system-no-yes-yes") : renderPrompt("interview/question#system-no-yes-no", { v1: phase === "view" ? renderPrompt("interview/question#system-no-yes-no-yes") : renderPrompt("interview/question#system-no-yes-no-no") }) }) : renderPrompt("interview/question#system-no-no", { v1: openMode ? renderPrompt("interview/question#system-no-no-yes", { v1: session.series }) : renderPrompt("interview/question#system-no-no-no") }) }), v2: DIFFICULTY_GUIDE, v3: answerSceneBlock(session, phase), v4: phase === "view" ? renderPrompt("interview/question#system-yes-2") : renderPrompt("interview/question#system-no-2", { v1: skillFocus ? renderPrompt("interview/question#system-no-yes-2") : renderPrompt("interview/question#system-no-no-2") }), v5: openMode ? renderPrompt("interview/question#system-yes-3", { v1: jdMode ? renderPrompt("interview/question#system-yes-yes-2", { v1: seriesNames.join("、"), v2: chapterCatalog }) : renderPrompt("interview/question#system-yes-no-2", { v1: scopedChapterNames ? renderPrompt("interview/question#system-yes-no-yes", { v1: scopedChapterNames }) : renderPrompt("interview/question#system-yes-no-no") }) }) : renderPrompt("interview/question#system-no-3"), v6: jdExcerpt ? renderPrompt("interview/question#system-yes-4") : "", v7: resumeScopeBlock(session), v8: session.skillSnapshot });
     // 顺序是有意的：模式/简历/JD 在一次会话里都不变，放前面才能命中上下文缓存；
     // 每次都变的「已问过的题」追加在最末尾，只让尾巴变化。
-    const user = (jdMode
-      ? `面试模式：岗位定制（不限定章节）\n`
-      : openMode
-        ? `知识分类：${session.series}\n章节：不限（本分类下由你挑最贴切的一章）\n`
-        : `知识分类：${session.series}\n章节：${session.chapterPath}\n`)
-      + `面试模式：${session.mode}\n`
-      + (jdExcerpt && !(jdMode && session.nextFocus) ? `目标岗位 JD：\n${jdExcerpt}\n` : "")
-      // 以下内容每次都变，放在稳定前缀之后，尽量保住缓存命中
-      + resumeBlock(session)
-      + focusBlock(session.nextFocus)
-      + askedBlock(session);
+    const user = renderPrompt("interview/question#user", { v1: jdMode ? renderPrompt("interview/question#user-yes") : renderPrompt("interview/question#user-no", { v1: openMode ? renderPrompt("interview/question#user-no-yes", { v1: session.series }) : renderPrompt("interview/question#user-no-no", { v1: session.series, v2: session.chapterPath }) }), v2: session.mode, v3: jdExcerpt && !(jdMode && session.nextFocus) ? renderPrompt("interview/question#user-yes-2", { v1: jdExcerpt }) : "", v4: resumeBlock(session), v5: focusBlock(session.nextFocus), v6: askedBlock(session) });
 
     // 出题走高温，偶尔会漏字段（实测漏过 topic）。给它一次补的机会，别让整道题出不来。
     for (let attempt = 1; attempt <= 2; attempt += 1) {
@@ -428,23 +336,12 @@ export class InterviewAgent {
   async outlineResume({ session }: { session: SessionWithFocus }): Promise<unknown> {
     if (!isResumeDeepDive(session)) return this.#outlineJob(session);
     const focus = session.resumeFocus === "project" ? "project" : "skill";
-    const sectionScope = focus === "project"
-      ? `只拆「实习经历」和「项目经历」两个板块，专业技能板块不要列。`
-      : `只拆「专业技能」板块，实习经历和项目经历不要列。`;
+    const sectionScope = renderPrompt("interview/resume-outline#sectionScope", { v1: focus === "project" ? renderPrompt("interview/resume-outline#sectionScope-yes") : renderPrompt("interview/resume-outline#sectionScope-no") });
     // 项目方向照简历的先后顺序问，考的是经历真假，不是背模板
-    const projectRule = focus === "project"
-      ? `考点按简历中项目出现的先后顺序排列，每个项目至少一条。像真实面试那样问具体做法与取舍，用来验证经历是否真实，不要问“介绍一下这个项目”。`
-      : `考点要落到原理、区别与场景上。`;
+    const projectRule = renderPrompt("interview/resume-outline#projectRule", { v1: focus === "project" ? renderPrompt("interview/resume-outline#projectRule-yes") : renderPrompt("interview/resume-outline#projectRule-no") });
     return this.#json(
-      `你在帮面试官准备提问提纲。${sectionScope}按简历本身的板块顺序拆出可考察的考点。`
-      + DIFFICULTY_GUIDE
-      + projectRule + `\n`
-      + `每个考点要落到具体技术点或取舍上，不要写成“了解某技术”这类泛泛的话。\n`
-      + `section 填简历里的板块名（如“专业技能”“实习经历”“项目经历”）；`
-      + `anchor 填该考点所属段落开头的关键词（项目名或公司名，用来回查简历原文）；`
-      + `intent 用一句话说明这道题想考什么。\n`
-      + `只返回 JSON：{"focuses":[{"section":"板块名","anchor":"段落关键词","label":"考点名","intent":"考察意图"}]}，最多 18 条。`,
-      `简历：\n${session.resumeExcerpt}\n`,
+      renderPrompt("interview/resume-outline#system", { v1: sectionScope, v2: DIFFICULTY_GUIDE, v3: projectRule }),
+      renderPrompt("interview/resume-outline#input", { v1: session.resumeExcerpt }),
       STABLE_TEMPERATURE,
       // 推理型模型会先把预算花在思考上：给 1500 时正文为空、JSON 解析失败（实测考点计划一直生不出来）
       { operation: "outline", maxTokens: 4_000 },
@@ -459,19 +356,8 @@ export class InterviewAgent {
    */
   async #outlineJob(session: SessionWithFocus): Promise<unknown> {
     return this.#json(
-      `你在帮面试官准备一场常规技术面试的提问提纲。候选人是应届生或初级工程师，目标是下面这个岗位。`
-      + DIFFICULTY_GUIDE
-      + `按真实面试的顺序拆成三段，总数 12 条左右（基础知识 6～7 条、项目经历 3～4 条、看法 2 条），最多不超过 18 条：\n`
-      + `1. 基础知识（phase=basics）：从 JD 要求、且候选人专业技能里出现的技术中，拆出一个个具体的基础知识点，`
-      + `考原理、区别、使用场景和常见坑，不要绑定某个项目；\n`
-      + `2. 项目经历（phase=project）：按简历中项目出现的先后顺序安排，每个项目至少 1 条，共 3～5 条，anchor 填项目名或公司名；`
-      + `像真实面试那样问具体做法与取舍，用来验证经历是否真实，不要问“介绍一下这个项目”；\n`
-      + `3. 看法（phase=view）：最后 2 条开放题，围绕这个岗位方向的技术趋势、工程习惯或成长方式，考表达和判断，不考具体语法。\n`
-      + `顺序必须按「基础知识 → 项目经历 → 看法」排列，不要打乱。\n`
-      + `每个考点要落到具体技术点或取舍上，不要写成“了解某技术”这类泛泛的话。\n`
-      + `section 填所属阶段名（基础知识 / 项目经历 / 看法），basics 的 anchor 留空；intent 用一句话说明这道题想考什么。\n`
-      + `只返回 JSON：{"focuses":[{"phase":"basics","section":"基础知识","anchor":"","label":"考点名","intent":"考察意图"}]}，最多 18 条。`,
-      `简历：\n${session.resumeExcerpt}\n目标岗位 JD：\n${session.jdExcerpt}\n`,
+      renderPrompt("interview/job-outline#system", { v1: DIFFICULTY_GUIDE }),
+      renderPrompt("interview/job-outline#input", { v1: session.resumeExcerpt, v2: session.jdExcerpt }),
       STABLE_TEMPERATURE,
       // 同上：推理型模型思考会吃掉预算，给少了正文为空
       { operation: "outline", maxTokens: 4_000 },
@@ -482,20 +368,8 @@ export class InterviewAgent {
     const openChapter = !session.chapterPath;
     const chapters = this.questionIndex.topics().find((item) => item.name === session.series)?.chapters.map((item) => item.name) ?? [];
     const result = await this.#json(
-      `你是中文技术笔试出题人。一次生成 ${count} 道彼此不同、难度平缓递进的书面题。每题只考一个核心任务，不编号、不加星标。`
-      + DIFFICULTY_GUIDE
-      + `标准答案严格按下方「规则快照」里的格式写（第一行固定为 **锚点**：\`一行口诀\`，再 1–6 个“数字. **关键词**：主句”要点、主句 ≤30 字，加 3 空格缩进的二级补充，总计 ≤15 行）。`
-      + `标准答案用第一人称讲简历里真实做过的事（点名项目名、技术栈或具体业务场景），不要用通用占位示例；`
-      + `不要出现“简历”“对应简历那版”这类旁白，直接给当场能背出来的答案。`
-      + `答案方便记忆：先给结论，再展开 2 到 3 个关键点，每个要点写成完整短句。`
-      + `只返回 JSON：{"questions":[{"title":"以？结尾","prompt":"题目","standardAnswer":"标准答案"}]}。`
-      + (openChapter ? `每题还必须返回非空字符串 topic，表示归档章节名（不含分类前缀或路径）。分类固定为 ${session.series}；已有章节：${chapters.join("、") || "无"}。优先复用已有章节，确无归属才命名新章，不要合并两章造一个新名字。` : "")
-      + `给了目标岗位 JD 时，优先考察 JD 里强调的能力。\n`
-      + `规则快照：${session.skillSnapshot}`,
-      `知识分类：${session.series}\n章节：${session.chapterPath}\n简历摘要：${session.resumeExcerpt}\n`
-      + (session.jdExcerpt ? `目标岗位 JD：\n${session.jdExcerpt}\n` : "")
-      + focusListBlock(session.nextFocuses)
-      + askedBlock(session),
+      renderPrompt("interview/paper#system", { v1: count, v2: DIFFICULTY_GUIDE, v3: openChapter ? renderPrompt("interview/paper#system-yes", { v1: session.series, v2: chapters.join("、") || "无" }) : "", v4: session.skillSnapshot }),
+      renderPrompt("interview/paper#input", { v1: session.series, v2: session.chapterPath, v3: session.resumeExcerpt, v4: session.jdExcerpt ? renderPrompt("interview/paper#input-yes", { v1: session.jdExcerpt }) : "", v5: focusListBlock(session.nextFocuses), v6: askedBlock(session) }),
       CREATIVE_TEMPERATURE,
       { operation: "paper", maxTokens: 4_000 },
     );
@@ -521,22 +395,10 @@ export class InterviewAgent {
     errors?: string[];
     prose?: boolean;
   }): Promise<string> {
-    const shape = prose
-      // 行为面：目标形态是「锚点 + 一段口语」，不能再按技术题重写成编号要点
-      ? `之后写成一段第一人称口语，2 到 ${MAX_PROSE_LINES} 行、不分点、不用编号，` +
-        `直接回答，不加旁白；讲简历里真有的经历，没有的如实说没有。`
-      : `之后是 1 到 6 个“数字. **关键词**：主句”的一级要点——`
-        + `冒号后到行尾的这段文字就是主句，必须不超过 30 字，细节、命令、举例一律挪到下一行的二级补充里`
-        + `（用恰好 3 个空格缩进的“-”）。`;
+    const shape = renderPrompt("interview/answer-format#shape", { v1: prose ? renderPrompt("interview/answer-format#shape-yes", { v1: MAX_PROSE_LINES }) : renderPrompt("interview/answer-format#shape-no") });
     const result = await this.#json(
-      `下面这道面试题的标准答案不符合《面试宝典文章格式规范》，请按规范重写，内容不要删减也不要新增事实。\n`
-      + `规范：第一行是锚点，写法固定——加粗的锚点二字 + 中文冒号 + 反引号包住一行口诀`
-      + `（例：**锚点**：\`按 key 查改用 HashMap\`）；不要写成“记忆锚点：…”或别的前缀；`
-      + shape
-      + `不得使用三级标题；总计不超过 15 行。\n`
-      + `只返回 JSON：{"standardAnswer":"重写后的完整答案"}。`
-      + (errors.length ? `\n上次校验未通过：${errors.join("；")}` : ""),
-      `题目：${question.title}\n原答案：\n${question.standardAnswer ?? ""}`,
+      renderPrompt("interview/answer-format#system", { v1: shape, v2: errors.length ? renderPrompt("interview/answer-format#system-yes", { v1: errors.join("；") }) : "" }),
+      renderPrompt("interview/answer-format#input", { v1: question.title, v2: question.standardAnswer ?? "" }),
       CREATIVE_TEMPERATURE,
       { operation: "answer_reformat", maxTokens: 1_800 },
     );
@@ -548,11 +410,8 @@ export class InterviewAgent {
     question: string; rawAnswer: string; standardAnswer: string; comment: string;
   }): Promise<string> {
     const result = await this.#json(
-      `把下面的面试点评改写成简短版本，只返回 JSON：{"comment":"..."}。\n`
-      + `要求：第一句给结论（答到什么程度、最关键的问题），随后最多 2 条具体改进，每条一句话；`
-      + `不重复题目、不复述候选人原话、不重抄标准答案、不写空泛鼓励；全文不超过 3 句。\n`
-      + `只压缩表达，不改变原点评的判断和分数。`,
-      `题目：${question}\n候选人回答：${rawAnswer}\n标准答案：${standardAnswer}\n原点评：${comment}`,
+      renderPrompt("interview/comment-rewrite#system"),
+      renderPrompt("interview/comment-rewrite#input", { v1: question, v2: rawAnswer, v3: standardAnswer, v4: comment }),
       STABLE_TEMPERATURE,
       { operation: "comment_rewrite", maxTokens: 1_500 },
     );
@@ -562,12 +421,8 @@ export class InterviewAgent {
   /** 把一个零散的追问改写成完整、能独立看懂的问句，只用于记录 */
   async normalizeFollowup({ question, input }: { question: string; input: string }): Promise<string> {
     const result = await this.#json(
-      `把候选人的追问原话改写成一句完整、清楚的中文问题，只返回 JSON：{"question":"..."}。\n`
-      + `要求：保留原意和考察点，不补充事实，不改变问题焦点；直接问技术点，`
-      + `不要复述题目背景，不要用「针对这道…」「您提到的」这类铺垫；`
-      + `能脱离上下文独立看懂；有多个紧密相关的子问题时合并成一句，不要拆成多条；`
-      + `尽量简短，只输出问句。`,
-      `当前题目：${question || "（无）"}\n候选人追问原话：${input}`,
+      renderPrompt("interview/followup-normalize#system"),
+      renderPrompt("interview/followup-normalize#input", { v1: question || "（无）", v2: input }),
       STABLE_TEMPERATURE,
       { operation: "followup_normalize", maxTokens: 800 },
     );
@@ -579,10 +434,8 @@ export class InterviewAgent {
     question: string; followupQuestion: string; answer: string;
   }): Promise<string> {
     const result = await this.#json(
-      `把下面的面试追问回答改写成简短版本，只返回 JSON：{"reply":"..."}。\n`
-      + `要求：先给结论，再补 1 到 3 句关键解释，必要时举一个例子；`
-      + `不复述题目、不客套、不整段重抄标准答案、不写无用铺垫；只压缩表达，不新增事实。`,
-      `当前题目：${question}\n候选人追问：${followupQuestion}\n原回答：${answer}`,
+      renderPrompt("interview/followup-rewrite#system"),
+      renderPrompt("interview/followup-rewrite#input", { v1: question, v2: followupQuestion, v3: answer }),
       STABLE_TEMPERATURE,
       { operation: "followup_rewrite", maxTokens: 1_500 },
     );
@@ -593,16 +446,10 @@ export class InterviewAgent {
   async rewriteStandardAnswer({ session, title, prompt, standardAnswer }: {
     session: Session; title: string; prompt: string; standardAnswer: string;
   }): Promise<string> {
-    const shape = session.mode === "hr"
-      ? `第一行 **锚点**：\`一行口诀\`；之后写一段第一人称口语，2 到 ${MAX_PROSE_LINES} 行、不分点，直接回答。`
-      : `第一行 **锚点**：\`一行口诀\`；之后 1 到 6 个“数字. **关键词**：主句”要点（主句 ≤30 字）+ 3 空格缩进的二级补充，总计 ≤15 行。`;
+    const shape = renderPrompt("interview/answer-rewrite#shape", { v1: session.mode === "hr" ? renderPrompt("interview/answer-rewrite#shape-yes", { v1: MAX_PROSE_LINES }) : renderPrompt("interview/answer-rewrite#shape-no") });
     const result = await this.#json(
-      `把下面这道题的标准答案改写成面试现场可以直接背出来的口述稿，只返回 JSON：{"standardAnswer":"..."}。\n`
-      + `格式固定：${shape}\n`
-      + answerSceneBlock(session)
-      + `只调整表达和分行：主句过长就拆到二级补充，一条补充只讲一件事；已经清楚的部分可以保持原样。`
-      + `不新增事实、不改变结论，不要出现“简历”这类旁白。`,
-      `题目：${title}\n题干：${prompt}\n原答案：\n${standardAnswer}`,
+      renderPrompt("interview/answer-rewrite#system", { v1: shape, v2: answerSceneBlock(session) }),
+      renderPrompt("interview/answer-rewrite#input", { v1: title, v2: prompt, v3: standardAnswer }),
       STABLE_TEMPERATURE,
       { operation: "answer_memory", maxTokens: 9_000 },
     );
@@ -617,16 +464,8 @@ export class InterviewAgent {
     title: string; answer: string; rawAnswer?: string; instruction: string;
   }): Promise<string> {
     const result = await this.#json(
-      `你在帮候选人二次优化一段面试题的标准答案，只返回 JSON：{"standardAnswer":"..."}。\n`
-      + `要求：\n`
-      + `1. 严格按用户这次的修改要求改；没要求动的地方保持原样，不要顺手重写全文。\n`
-      + `2. 保持 Markdown 结构：第一行仍是 **锚点**：\`一行口诀\`，之后是“1. **关键词**：短句”的要点。\n`
-      + `3. 不新增简历里没有的经历、技术或数据；不确定的事实不要写；不要出现“简历”这类旁白。\n`
-      + `4. 只输出修改后的答案正文，不要解释你改了什么。`,
-      `题目：${title}\n`
-      + (rawAnswer ? `候选人当时的回答（只作参考，不要照抄）：\n${rawAnswer}\n` : "")
-      + `原标准答案：\n${answer}\n`
-      + `---\n修改要求：${instruction}`,
+      renderPrompt("interview/answer-optimize#system"),
+      renderPrompt("interview/answer-optimize#input", { v1: title, v2: rawAnswer ? renderPrompt("interview/answer-optimize#input-yes", { v1: rawAnswer }) : "", v3: answer, v4: instruction }),
       STABLE_TEMPERATURE,
       { operation: "answer_optimize", maxTokens: 2_500 },
     );
@@ -638,12 +477,8 @@ export class InterviewAgent {
     question: string; answer: string; instruction: string;
   }): Promise<string> {
     const result = await this.#json(
-      `你在帮候选人二次优化一段面试官对追问的回应，只返回 JSON：{"reply":"..."}。\n`
-      + `要求：严格按用户这次的要求改；保持口语、简洁、准确；不新增简历里没有的事实；`
-      + `只输出修改后的正文，不要解释。`,
-      (question ? `题目：${question}\n` : "")
-      + `原回应：\n${answer}\n`
-      + `---\n修改要求：${instruction}`,
+      renderPrompt("interview/followup-optimize#system"),
+      renderPrompt("interview/followup-optimize#input", { v1: question ? renderPrompt("interview/followup-optimize#input-yes", { v1: question }) : "", v2: answer, v3: instruction }),
       STABLE_TEMPERATURE,
       { operation: "followup_optimize", maxTokens: 1_500 },
     );
@@ -655,11 +490,8 @@ export class InterviewAgent {
   }): Promise<string> {
     if (!chapters.length) return "";
     const result = await this.#json(
-      `下面给出「${series}」分类下已有的章节名，以及一道新题自报的章节名。`
-      + `判断这道题该归入哪一个，只返回 JSON：{"chapter":"章节名"}。`
-      + `chapter 必须从已有章节名里原样挑一个；确实一个都覆盖不了这道题时返回 {"chapter":"新建"}。`
-      + `宁可归入一个覆盖面稍宽的已有章节，也不要新建近义章节——那会让同一个知识点散落在多个文件里。`,
-      `新题自报的章节名：${topic}\n已有章节：${chapters.join("、")}`,
+      renderPrompt("interview/chapter-match#system", { v1: series }),
+      renderPrompt("interview/chapter-match#input", { v1: topic, v2: chapters.join("、") }),
       STABLE_TEMPERATURE,
       { operation: "chapter_match", maxTokens: SMALL_JSON_MAX_TOKENS },
     );
@@ -670,8 +502,8 @@ export class InterviewAgent {
   async judgeDuplicate({ title, candidates }: { title: string; candidates: unknown[] }): Promise<{ kind: string; questionId?: string }> {
     if (!candidates.length) return { kind: "new" };
     return this.#json(
-      "判断新题与候选题是否语义等价。只返回 JSON：{\"kind\":\"existing|new\",\"questionId\":\"匹配ID或空字符串\"}。只有考察目标实质相同才算 existing。",
-      `新题：${title}\n候选：${JSON.stringify(candidates)}`,
+      renderPrompt("interview/duplicate#system"),
+      renderPrompt("interview/duplicate#input", { v1: title, v2: JSON.stringify(candidates) }),
       STABLE_TEMPERATURE,
       { operation: "duplicate", maxTokens: DUPLICATE_MAX_TOKENS },
     );
@@ -685,20 +517,8 @@ export class InterviewAgent {
       .map((item) => `· ${item.title}（得分 ${item.score}/100）${item.comment ? `—— 点评：${item.comment}` : ""}`)
       .join("\n");
     const result = await this.#json(
-      `生成中文面试总评，只返回 JSON：{"level":"...","weak":"...","next":"..."}。\n`
-      + `读者是刚面完的候选人本人，目标是让他一眼看懂、知道下一步练什么；整体尽量简短、方便记忆。\n`
-      + `level：不超过 20 字，只写档位加一句定性（如“合格偏下：知识面够，深度不足”）；不要分数，不要鼓励。\n`
-      + `weak：最多 3 个知识点，只用顿号分隔，每个不超过 12 字；只写知识点名，不解释原因、不举例；没有明显弱项就写“暂未暴露明显短板”。\n`
-      + `next：最多 3 条，用分号分隔；每条不超过 20 字，动词开头（如“补 JVM 内存模型”“对比 Redis 两种持久化”）。\n`
-      + `只归纳共性问题，不要逐题复述点评，也不要照抄题目；不写开场白、总结句和鼓励语。\n`
-      + `逐题记录里的「得分 N/100」就是该题实际得分，引用时必须原样照抄，不要换算、也不要推测它“应该”得几分。\n`
-      + `只依据给出的点评判断候选人会什么、不会什么，不要根据题目本身臆测他答过什么。\n`
-      + `给了目标岗位 JD 时，「下一场重点」要落到该岗位最看重、而候选人目前最弱的那块。\n`
-      + `不要自己写场均分或总分，那一行由系统统一给出。\n`
-      + `示例：{"level":"合格偏下：知识面够，深度不足","weak":"JVM 调优、Redis 持久化、并发容器","next":"补 JVM 内存模型；对比 Redis 两种持久化；重答线程池参数题"}`,
-      `主题：${session.series}/${session.chapterPath}\n已点评 ${session.completedCount ?? 0} 次\n`
-      + (session.jdExcerpt ? `目标岗位 JD 摘要：\n${session.jdExcerpt.slice(0, 2_000)}\n` : "")
-      + `逐题记录：\n${scored || "（本场没有点评记录）"}`,
+      renderPrompt("interview/summary#system"),
+      renderPrompt("interview/summary#input", { v1: session.series, v2: session.chapterPath, v3: session.completedCount ?? 0, v4: session.jdExcerpt ? renderPrompt("interview/summary#input-yes", { v1: session.jdExcerpt.slice(0, 2_000) }) : "", v5: scored || "（本场没有点评记录）" }),
       STABLE_TEMPERATURE,
       { operation: "summary", maxTokens: 600 },
     );

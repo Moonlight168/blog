@@ -10,7 +10,7 @@ import { readPrompt } from "../infra/prompts.ts";
  *
  * 为什么要把规范**拷一份**进去，而不是让 agent 读仓库里的原文件：
  * 规则必须在建会话时**冻结**。会话跑到一半有人改了 prompts/，
- * 同一场的出题标准与评分标准就会变 —— 那不是我们想要的（prompts/interviewer/SKILL.md 第 8 条）。
+ * 同一场的出题标准与评分标准就会变 —— 那不是我们想要的（prompts/interview/rules.md 第 8 条）。
  * 拷进来的这一份就是那一场的规则，改动对已经在跑的会话不生效。
  */
 
@@ -45,7 +45,7 @@ export function prepareWorkspace({ sessionId, resumePath, jdPath, skillSnapshot,
     const target = path.join(dir, file);
     if (snapshot !== undefined || !fs.existsSync(target)) fs.writeFileSync(target, snapshot ?? fallback(), "utf8");
   };
-  writeSnapshot("prompts/interviewer.md", skillSnapshot, () => readPrompt("interviewer"));
+  writeSnapshot("prompts/interviewer.md", skillSnapshot, () => readPrompt("interview/rules"));
   writeSnapshot("resume.md", resumeExcerpt, () => readResume(resumePath));
   const jd = String(jdPath ?? "").trim();
   if (jdExcerpt !== undefined || (jd && fs.existsSync(jd))) writeSnapshot("jd.md", jdExcerpt, () => readResume(jd));

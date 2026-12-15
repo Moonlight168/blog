@@ -185,23 +185,23 @@ export function messagesFor(sessionId: string): Message[] {
  */
 export function editingSpecs(): { resume: string; intro: string } {
   return {
-    resume: readPrompt("resume-editor"),
-    intro: readPrompt("self-intro-editor"),
+    resume: readPrompt("editing/resume"),
+    intro: readPrompt("editing/self-intro"),
   };
 }
 
 /**
- * 建会话时冻结的规则快照：面试官 skill 正文 + 面试宝典的关键规则行。
+ * 建会话时冻结的规则快照：面试官规则正文 + 面试宝典的关键规则行。
  *
  * 面试宝典规范留在博客仓库根（归档流程读它、与知识库一起维护），不复制进 prompts/ ——
  * 复制就会有两份真相，改一边忘一边。
  */
 export function ruleSnapshot(): string {
-  const skill = readPrompt("interviewer");
+  const rules = readPrompt("interview/rules");
   const handbookFile = path.join(config.blogRoot, "面试宝典文章格式规范.md");
   const handbook = fs.existsSync(handbookFile) ? fs.readFileSync(handbookFile, "utf8") : "";
   const keyRules = handbook.split(/\r?\n/).filter((line) => /^\d+\. \*\*|^- \[ \]/u.test(line)).join("\n");
-  return `${skill}\n\n# 面试宝典关键规则快照\n${keyRules}`;
+  return `${rules}\n\n# 面试宝典关键规则快照\n${keyRules}`;
 }
 
 /**

@@ -1,3 +1,4 @@
+import { renderPrompt } from "../prompts.ts";
 /**
  * 提交信息 → 历史列表要的几段：版本号、标题、分点、时间。
  *
@@ -24,11 +25,7 @@ import { versionLabel } from "./version.ts";
  * 靠生成时就合规，而不是事后拿一份文档去对。
  */
 export const COMMIT_MESSAGE_SPEC =
-  "- 第一行：一句话概括这次改动，动词开头，点名改了哪一段、怎么改的，不超过 30 字\n"
-  + "- 空一行，然后逐条列出具体改了哪些地方：一条一行，每条不超过 40 字\n"
-  + "  要覆盖**全部**改动（通常 3～8 条），不要合并成一句笼统的话；一条也写不出就只留第一行\n"
-  + "- 不要写日期、不要写版本号，也不要「1.」「①」这类序号——历史面板里都会另外显示\n"
-  + "- 不要「优化了排版」「完善了内容」这种说了等于没说的";
+  renderPrompt("editing/commit-message-spec");
 
 /**
  * 写提交信息的提示词：**diff 由调用方取好喂进来**，模型只做纯文本归纳。
@@ -46,10 +43,7 @@ export const COMMIT_MESSAGE_SPEC =
  * 压根不产生提交，这句话永远用不上；有变化时它又必然是错的。
  */
 export const COMMIT_MESSAGE_PROMPT =
-  "你在给一次文档保存写提交信息。用户会给你这次保存的 unified diff。\n\n"
-  + "**以这段 diff 为唯一依据** —— 不要凭印象，不要描述 diff 里没有的东西。\n\n"
-  + `${COMMIT_MESSAGE_SPEC}\n`
-  + "只回这段文字（第一行概括，空行，然后分点），不要引号、不要 JSON、不要解释，也不要代码块围栏。";
+  renderPrompt("editing/commit-message-prompt", { v1: COMMIT_MESSAGE_SPEC });
 
 /** 开头的日期前缀：`2026-09-16 面试记录…` → `面试记录…`。只认开头，正文里的日期不动 */
 const DATE_PREFIX = /^\d{4}-\d{2}-\d{2}\s+/;

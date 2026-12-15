@@ -45,7 +45,7 @@
 
 ## 评分标准
 
-每题 0–100，按 `prompts/interviewer/SKILL.md` 里的六档锚点给分（完全答对 / 基本答对 / 答到一半 / 答偏了 / 基本没答上来 / 完全没答）。规则在**建会话时冻结**，用于出题和评分；评分同时接收完整题干、标准答案和本次回答。首次回答和服务重启恢复都使用持久化快照，修改规范只影响新会话。
+每题 0–100，按 `prompts/interview/rules.md` 里的六档锚点给分（完全答对 / 基本答对 / 答到一半 / 答偏了 / 基本没答上来 / 完全没答）。规则在**建会话时冻结**，用于出题和评分；评分同时接收完整题干、标准答案和本次回答。首次回答和服务重启恢复都使用持久化快照，修改规范只影响新会话。
 
 跨场比较看总评里的**场均分**——由服务端计算，不让模型自己算。
 
@@ -58,7 +58,7 @@ interview/
 │   ├── composables/  useDocumentEditor（两个编辑页共用）/ useSpeechSynthesis
 │   ├── api/          client（请求）/ stream（NDJSON 事件流）
 │   └── lib/          format / markdown
-├── prompts/      提示词与规范。一个 skill 一个目录，文件必须叫 SKILL.md
+├── prompts/      提示词与规范。按 interview / chat / editing 分类管理普通模板
 ├── shared/       前后端共用：路由路径、事件名、类型
 ├── server/
 │   ├── api/          HTTP 边界，一个资源一张路由表

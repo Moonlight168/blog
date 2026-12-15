@@ -1,0 +1,4 @@
+{
+  "input": "新题：{{v1}}\n候选：{{v2}}",
+  "system": "判断新题与候选题是否语义等价。只返回 JSON：{\"kind\":\"existing|new\",\"questionId\":\"匹配ID或空字符串\"}。只有考察目标实质相同才算 existing。"
+}
