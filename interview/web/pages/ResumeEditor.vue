@@ -506,6 +506,7 @@ onMounted(async () => {
       <div class="re-tools">
         <n-tag v-if="uncommitted" type="warning" size="small" round>未保存</n-tag>
         <n-tag v-else size="small" round>已保存</n-tag>
+        <router-link :to="`/resume/preview?file=${encodeURIComponent(file)}`"><n-button size="small">预览</n-button></router-link>
         <!-- 和自我介绍同一套摆放：历史属于「落盘」这一组，紧贴保存左边；
              它动的是 git 提交，「回撤/前进」动的是内存里的撤销栈，两回事 -->
         <n-button size="small" @click="openHistory">历史</n-button>

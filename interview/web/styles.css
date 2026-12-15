@@ -435,6 +435,23 @@ main { height: calc(100vh - 72px); }
   .tips-table td.tips-table-key { white-space: normal; }
 }
 
+/* 简历独立预览：工具条固定，画布占满剩余高度；HTML 与 PDF 共用这块地方 */
+.resume-preview { display: flex; flex-direction: column; padding: 0; overflow: hidden; }
+.rp-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 20px; border-bottom: 1px solid #ddd9cc; background: rgba(250,249,245,.8); }
+.rp-title { color: #173f36; font-weight: 700; }
+.rp-modes { display: inline-flex; padding: 2px; border: 1px solid #e4e1d8; border-radius: 9px; background: #fff; }
+.rp-mode { padding: 4px 12px; border: 0; border-radius: 7px; background: none; color: #6b7671; font: inherit; font-size: 12px; cursor: pointer; }
+.rp-mode.active { background: #173f36; color: #f6d679; font-weight: 700; }
+.rp-body { flex: 1; min-height: 0; overflow: hidden; }
+/* n-spin 会多包两层，高度链断在那里会让 iframe 退回 150px —— 原样传下去 */
+.rp-body > .n-spin-container, .rp-body > .n-spin-container > .n-spin-content { height: 100%; }
+.rp-pdf { display: block; width: 100%; height: 100%; border: 0; background: #fff; }
+
+@media (max-width: 850px) {
+  .rp-toolbar { flex-wrap: wrap; padding: 10px 14px; }
+  .rp-title { display: none; }
+}
+
 @media (max-width: 850px) { .topbar { padding: 0 16px; }
 /* 窄屏也让两个面板各滚各的、聊天头保持固定：把整屏高度按比例切给配置栏和聊天区，
    多出来的各自内部滚，谁也不会把整页撑长。minmax(0, …) 是关键——少了它，

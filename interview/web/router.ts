@@ -5,6 +5,7 @@ export const router = createRouter({
   routes: [
     { path: "/", component: () => import("./pages/InterviewWorkspace.vue") },
     { path: "/resume", component: () => import("./pages/ResumeEditor.vue") },
+    { path: "/resume/preview", component: () => import("./pages/ResumePreview.vue") },
     { path: "/self-intro", component: () => import("./pages/SelfIntro.vue") },
     { path: "/history", component: () => import("./pages/InterviewHistory.vue") },
     { path: "/history/:id", component: () => import("./pages/InterviewHistoryDetail.vue") },
