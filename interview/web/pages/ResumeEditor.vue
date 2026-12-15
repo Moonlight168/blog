@@ -31,6 +31,8 @@ const pdfUrl = ref("");
 const pdfError = ref("");
 /** 预览栏是否切到编辑态 */
 const stalePreview = ref(false);
+/** 预览窗格渲染哪种：HTML 打开即出，PDF 与导出版式一致（默认 HTML） */
+const previewMode = ref<"html" | "pdf">("html");
 let previewQueued = false;
 
 /** 简历页没有「写作依据」这层选择，调用时就不带 */
@@ -145,7 +147,8 @@ async function refreshPdf() {
     await syncFromDisk();
     if (!html.value.trim()) { previewHtml.value = ""; return; }
 
-    if (narrow.value) {
+    // HTML 模式不用排版，直接把当前内容交给 iframe
+    if (previewMode.value === "html") {
       previewHtml.value = html.value;
       stalePreview.value = false;
       return;
@@ -175,6 +178,27 @@ async function refreshPdf() {
       previewQueued = false;
       void refreshPdf();
     }
+  }
+}
+
+/** 切换预览方式：HTML 直接渲染当前内容，PDF 才走排版 */
+function switchPreviewMode(next: "html" | "pdf") {
+  if (previewMode.value === next) return;
+  previewMode.value = next;
+  if (next === "html") {
+    previewHtml.value = html.value;
+    stalePreview.value = false;
+    return;
+  }
+  void refreshPdf();
+}
+
+/** 编辑完切回预览：HTML 重渲染不花时间，PDF 仍等「刷新预览」 */
+function togglePreviewEditing() {
+  toggleEditing();
+  if (!editing.value && previewMode.value === "html") {
+    previewHtml.value = html.value;
+    stalePreview.value = false;
   }
 }
 
@@ -506,7 +530,6 @@ onMounted(async () => {
       <div class="re-tools">
         <n-tag v-if="uncommitted" type="warning" size="small" round>未保存</n-tag>
         <n-tag v-else size="small" round>已保存</n-tag>
-        <router-link :to="`/resume/preview?file=${encodeURIComponent(file)}`"><n-button size="small">预览</n-button></router-link>
         <!-- 和自我介绍同一套摆放：历史属于「落盘」这一组，紧贴保存左边；
              它动的是 git 提交，「回撤/前进」动的是内存里的撤销栈，两回事 -->
         <n-button size="small" @click="openHistory">历史</n-button>
@@ -545,8 +568,26 @@ onMounted(async () => {
         <template #1>
         <section class="re-pane">
           <div class="re-pane-head">
-            <span>{{ editing ? "编辑（HTML）" : narrow ? "预览（HTML）" : "预览（A4 · 与导出同一份 PDF）" }}</span>
-            <button class="si-mode" :disabled="busy" @click="toggleEditing">{{ editing ? "完成" : "编辑" }}</button>
+            <span>{{ editing ? "编辑（HTML）" : previewMode === "html" ? "预览（HTML）" : "预览（A4 · 与导出同一份 PDF）" }}</span>
+            <div class="re-head-actions">
+              <button class="si-mode" :disabled="busy" @click="togglePreviewEditing">{{ editing ? "完成" : "编辑" }}</button>
+              <div v-if="!editing" class="re-view-modes">
+                <button
+                  type="button"
+                  class="re-view-mode"
+                  :class="{ active: previewMode === 'html' }"
+                  :disabled="busy"
+                  @click="switchPreviewMode('html')"
+                >HTML</button>
+                <button
+                  type="button"
+                  class="re-view-mode"
+                  :class="{ active: previewMode === 'pdf' }"
+                  :disabled="busy"
+                  @click="switchPreviewMode('pdf')"
+                >PDF</button>
+              </div>
+            </div>
           </div>
           <textarea
             v-if="editing"
@@ -557,8 +598,8 @@ onMounted(async () => {
             @input="onInput"
           />
           <div v-else class="re-preview">
-            <!-- 手机上没有内嵌 PDF 阅读器：整份 HTML 放进 iframe，样式与照片都在 -->
-            <template v-if="narrow">
+            <!-- HTML 模式：整份 HTML 放进 iframe，样式与照片都在 -->
+            <template v-if="previewMode === 'html'">
               <HtmlPreview v-if="previewHtml" :html="previewHtml" :file="file" title="简历预览" />
               <p v-else class="muted">点「刷新预览」生成 HTML 预览</p>
             </template>
