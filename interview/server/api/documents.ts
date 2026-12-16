@@ -14,7 +14,8 @@ import {
   commitDocument, discardDocument, documentContentAt, documentHistory, documentWorkingDiff,
   listResumeGroups, listSelfIntros, readDocument, resolverOf, rollbackDocument, writeDocument,
 } from "../modules/document/index.ts";
-import { findBrowser, htmlToPdf, pdfFileName } from "../modules/document/pdf.ts";
+import { findBrowser, htmlToPdf, pdfFileName, rememberPreview, previewBytes, savePreview } from "../modules/document/pdf.ts";
+import { randomUUID } from "node:crypto";
 
 /**
  * 简历编辑稿与自我介绍：两个可版本化文档实例的 HTTP 边界。
@@ -421,6 +422,7 @@ const resumeOnly: Route[] = [
     raw: true,
     handler: async ({ body, response }) => {
       const bytes = await renderResumePdf(body);
+      if (body.keepForExport) response.setHeader("X-Preview-Id", rememberPreview(fileOf(body), body.html, bytes));
       response.writeHead(200, { "Content-Type": "application/pdf", "Content-Length": bytes.length, "Cache-Control": "no-store" });
       response.end(bytes);
     },
@@ -466,7 +468,13 @@ const resumeOnly: Route[] = [
       if (!file) throw new HttpError(400, "没有这份简历");
       const name = pdfFileName(body.name, file.name);
       const out = path.join(config.resumeExportDir, name);
-      await htmlToPdf({ browser: config.browserPath, html, outPath: out, sourceFile: file.path });
+      if (body.previewId) {
+        const bytes = previewBytes(body.previewId, fileOf(body), html);
+        if (!bytes) throw new HttpError(409, "预览已过期，请刷新预览后再导出");
+        savePreview(out, bytes);
+      } else {
+        await htmlToPdf({ browser: config.browserPath, html, outPath: out, sourceFile: file.path });
+      }
       return { path: out, name, bytes: fs.statSync(out).size };
     },
   },
@@ -496,7 +504,7 @@ function insideDirectory(dir: string, name: string): string | null {
 async function renderResumePdf(body: any): Promise<Buffer> {
   const html = String(body.html ?? "");
   if (!html.trim()) throw new HttpError(400, "简历内容不能为空");
-  const out = path.join(os.tmpdir(), `resume-preview-${process.pid}-${Date.now()}.pdf`);
+  const out = path.join(os.tmpdir(), `resume-preview-${randomUUID()}.pdf`);
   // 渲染的是编辑器里还没保存的 HTML，但图片仍在简历目录里，得靠这份文件定位基准目录
   const source = resolverOf("resume").resolve(config.resumeDir, fileOf(body));
   try {

@@ -14,6 +14,7 @@ export function jobLabel(jdPath: string) {
 
 /** 简历深挖的聚焦方向，与面试配置里的下拉文案保持一致 */
 export function focusLabel(focus: string) {
+  if (focus === "mixed") return "综合";
   return focus === "project" ? "项目" : "技能";
 }
 
@@ -25,12 +26,18 @@ const RESUME_DEEP_DIVE_NAME = "简历深挖";
  * 选了目标岗位 → 岗位定制 - 岗位名；没选或选的就是「简历深挖」→ 简历深挖 - 方向。
  * 其他模式（技术面 / 编码 / 书面测评 / 人事）仍按知识分类拼。
  */
-export function sessionLabel(row: { series: string; chapterPath: string; mode?: string; jdPath?: string; resumeFocus?: string }) {
-  if (row.mode !== "jd") return topicLabel(row.series, row.chapterPath);
+export function sessionLabel(row: { series: string; chapterPath: string; mode?: string; jdPath?: string; resumeFocus?: string;
+  settings?: { level?: string; full?: boolean; codingType?: string; codingDifficulty?: string } | null }) {
+  const levels: Record<string, string> = { intern: "入门", junior: "初级", mid: "中级", senior: "高级" };
+  const modes: Record<string, string> = { jd: "简历问答", hr: "人事面试", coding: "编码面试", written: "书面测评", interview: "技术面试" };
   const job = jobLabel(row.jdPath ?? "");
-  return job && job !== RESUME_DEEP_DIVE_NAME
-    ? `岗位定制 - ${job}`
-    : `简历深挖 - ${focusLabel(row.resumeFocus ?? "skill")}`;
+  const focus = row.resumeFocus === "mixed" ? "技能与项目" : row.resumeFocus === "project" ? "项目经历" : "专业技能";
+  const difficulty: Record<string, string> = { easy: "简单", medium: "中等", hard: "困难" };
+  const content = row.mode === "coding" ? (row.settings?.full ? "算法与 SQL" : [
+    row.settings?.codingType === "sql" ? "SQL" : "算法", difficulty[row.settings?.codingDifficulty ?? "easy"],
+  ].join(" · ")) : row.mode === "jd" ? (job && job !== RESUME_DEEP_DIVE_NAME ? job : focus)
+    : job || (row.settings?.full || row.mode === "hr" ? "" : topicLabel(row.series, row.chapterPath));
+  return [modes[row.mode ?? ""] ?? "面试", levels[row.settings?.level ?? "junior"], content].filter(Boolean).join(" · ");
 }
 
 /** …/resume/zhangsan/张三-Java后端.html → zhangsan-张三-Java后端（去掉文件后缀） */
@@ -69,10 +76,23 @@ export function statLabel(averageScore: number | null, questionCount: number, ar
  */
 export interface ScoreBand { min: number; range: string; label: string; hint: string }
 export const SCORE_BANDS: ScoreBand[] = [
-  { min: 90, range: "90–100", label: "完全答对", hint: "要点齐全，还能主动讲出取舍、边界或踩过的坑" },
-  { min: 70, range: "70–89", label: "基本答对", hint: "主要要点都在，细节或边界有缺失" },
-  { min: 50, range: "50–69", label: "答到一半", hint: "方向对，但关键要点缺 1–2 个" },
-  { min: 30, range: "30–49", label: "答偏了", hint: "提到了一些相关术语，但没答到点上" },
-  { min: 1, range: "1–29", label: "基本没答上来", hint: "只蹦出个别关键词" },
-  { min: 0, range: "0", label: "完全没答", hint: "完全没作答，或明确表示“不会 / 不清楚”" },
+  { min: 90, range: "90–100", label: "完全答对", hint: "核心问题答清楚，达到当前岗位等级对这道题的要求" },
+  { min: 70, range: "70–89", label: "基本答对", hint: "核心方向正确，有一个值得补充的关键点" },
+  { min: 50, range: "50–69", label: "答到一半", hint: "答到相关部分，主要结论或原因有缺口" },
+  { min: 30, range: "30–49", label: "答偏了", hint: "提到了相关概念，核心判断有误或含糊" },
+  { min: 1, range: "1–29", label: "基本没答上来", hint: "有少量有效信息" },
+  { min: 0, range: "0", label: "完全没答", hint: "没有可评估的回答，例如只说不会" },
 ];
+
+export function elapsedLabel(session: { startedAt: string; endedAt?: string | null; pausedAt?: string | null; pausedMs?: number }): string {
+  const stop = session.endedAt ?? session.pausedAt;
+  const milliseconds = (stop ? Date.parse(stop) : Date.now()) - Date.parse(session.startedAt) - (session.pausedMs ?? 0);
+  const minutes = Math.max(0, Math.floor(milliseconds / 60_000));
+  if (minutes < 1) return "不足 1 分钟";
+  const hours = Math.floor(minutes / 60);
+  return [hours ? `${hours} 小时` : "", minutes % 60 ? `${minutes % 60} 分钟` : ""].filter(Boolean).join(" ");
+}
+
+export function interviewCounts(row: { questionCount: number; answeredCount: number; viewedCount: number; unansweredCount: number }) {
+  return `出题 ${row.questionCount} · 已答 ${row.answeredCount} · 仅看参考答案 ${row.viewedCount} · 未作答 ${row.unansweredCount}`;
+}

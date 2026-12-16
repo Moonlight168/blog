@@ -1,6 +1,4 @@
-import { questionLimitOf } from "../../../shared/questions.ts";
-import { focusPayload } from "./plan.ts";
-import { expired } from "./timer.ts";
+import { questionPayload } from "./plan.ts";
 import { normalizeAnchor } from "../archive/format.ts";
 import { EVENT } from "../../../shared/events.ts";
 import type { Message, Session } from "../../../shared/types.ts";
@@ -20,9 +18,8 @@ export interface TurnResult {
   messages: Message[];
   /** 追问时记录用的整理后问句；回答仍保留原话 */
   userText?: string;
-  /** 归档写了盘还没提交；这一轮落库成功后才 commit，失败就 rollback */
-  commitArchive?: () => void;
-  rollbackArchive?: () => Promise<void>;
+  /** 落盘失败时撤回本轮作答 */
+  rollbackAnswer?: () => Promise<void>;
 }
 
 /** 追问原话往往很零散，记录前整理成完整问句；失败就退回原话，不能影响答疑 */
@@ -35,11 +32,10 @@ async function followupTextForRecord(agent: any, question: string, input: string
   }
 }
 
-export async function handleInterviewMessage({ session, text, piAgent, agent, archive, listAttempts, onEvent, signal, questionCount }: any): Promise<TurnResult> {
+export async function handleInterviewMessage({ session, text, piAgent, agent, recordAnswer, listAttempts, onEvent, signal, questionCount, prepareNext }: any): Promise<TurnResult> {
   if (session.status !== "active") throw new Error("面试已结束");
-  if (expired(session)) return advanceInterview({ session, ending: true, agent, listAttempts });
   const input = text.trim();
-  if (NEXT_RE.test(input)) return advanceInterview({ session, ending: false, agent, listAttempts, questionCount });
+  if (NEXT_RE.test(input)) return advanceInterview({ session, ending: false, agent, listAttempts, questionCount, prepareNext });
   if (END_RE.test(input)) return advanceInterview({ session, ending: true, agent, listAttempts });
   // 本题已经直接看过答案：之后的输入只当追问答疑，不再评分
   if ((session.currentQuestion as any)?.revealed) {
@@ -61,35 +57,32 @@ export async function handleInterviewMessage({ session, text, piAgent, agent, ar
     return { session, userText, messages: [{ role: "assistant", kind: "followup", content: decision.reply }] };
   }
   const evaluation = decision.evaluation;
-  onEvent?.({ type: EVENT.evaluation, evaluation });
-  onEvent?.({ type: EVENT.stage, stage: "archiving" });
+  if (!session.settings?.full) onEvent?.({ type: EVENT.evaluation, evaluation });
   const question = session.currentQuestion;
   // 没有当前题目就无从归档 —— 说清楚，别让它到下面以「读 undefined 的 title」崩掉
-  if (!question) throw new Error("这一轮没有当前题目，无法归档");
-  const archived = await archive({ session, question, rawAnswer: input, evaluation });
+  if (!question) throw new Error("这一轮没有当前题目，无法记录作答");
+  const saved = await recordAnswer({ session, question, rawAnswer: input, evaluation });
   if (signal?.aborted) {
-    await archived?.rollback?.();
+    await saved?.rollback?.();
     signal.throwIfAborted();
   }
   session.completedCount = (session.completedCount ?? 0) + 1;
   let summaryMessages: Message[] = [];
   if (session.mode === "written" && (session.paperIndex ?? 0) + 1 >= (session.paperQuestions?.length ?? 0)) {
     try {
-      // archive 已写入本次作答；此时读取总评数据才会包含末题。
+      // recordAnswer 已写入本次作答；此时读取总评数据才会包含末题。
       summaryMessages = (await advanceInterview({ session, ending: true, agent, listAttempts })).messages;
       signal?.throwIfAborted();
     } catch (error) {
-      await archived?.rollback?.();
+      await saved?.rollback?.();
       throw error;
     }
   }
   return {
     session,
-    commitArchive: archived?.commit,
-    rollbackArchive: archived?.rollback,
+    rollbackAnswer: saved?.rollback,
     messages: [
       { role: "assistant" as const, kind: "evaluation", content: evaluation.comment, evaluation },
-      ...(archived?.notice ? [{ role: "assistant" as const, kind: "notice", content: `${archived.notice}。这次回答已记录，可在「复习」里看到；稍后可在本场「历史」详情页点「再次归档」补录进知识库。` }] : []),
       { role: "assistant", kind: "answer", content: session.currentQuestion?.standardAnswer || "（这道题暂无标准答案）" },
       ...summaryMessages,
     ] as Message[],
@@ -150,28 +143,17 @@ export function revealAnswer({ session, db }: { session: Session; db: any }): Tu
   };
 }
 
-export async function advanceInterview({ session, ending, agent, listAttempts, questionCount }: any): Promise<TurnResult> {
+export async function advanceInterview({ session, ending, agent, listAttempts, prepareNext }: any): Promise<TurnResult> {
   const messages: Message[] = [];
   const nextPaperIndex = (session.paperIndex ?? 0) + 1;
   const paperFinished = session.mode === "written" && nextPaperIndex >= (session.paperQuestions?.length ?? 0);
-  // 问满本场题数就收尾：题数由所选时长折算，不限时场次按 60 分钟封顶，避免一直下一题
-  const questionLimit = questionLimitOf(Number(session.durationMinutes ?? 0));
-  const reachedLimit = !ending && session.mode !== "written"
-    && Number(questionCount ?? 0) >= questionLimit;
-  if (ending || paperFinished || reachedLimit) {
+  if (ending || paperFinished) {
     session.status = "completed";
     session.endedAt = new Date().toISOString();
     const attempts = listAttempts?.(session.id) ?? [];
     let summary;
     try { summary = await agent.summarize({ session, attempts }); }
     catch { summary = fallbackSummary(attempts); }
-    if (reachedLimit) {
-      messages.push({
-        role: "assistant",
-        kind: "notice",
-        content: `本场已问满 ${questionLimit} 题（${session.durationMinutes ? `${session.durationMinutes} 分钟面试` : "不限时按 60 分钟折算"}），想继续练习可以新建一场，下面对本场做总结。`,
-      });
-    }
     messages.push({ role: "assistant", kind: "summary", content: summary });
     return { session, messages };
   }
@@ -180,9 +162,16 @@ export async function advanceInterview({ session, ending, agent, listAttempts, q
     session.paperIndex = nextPaperIndex;
     next = session.paperQuestions[nextPaperIndex];
   } else {
+    await prepareNext?.(true);
     next = await agent.generateQuestion({ session });
+    if (next === null && prepareNext) {
+      // 模型判断上一条回答没有可追问的点，再读取并推进常规考点。
+      await prepareNext(false);
+      next = await agent.generateQuestion({ session });
+    }
+    if (!next) throw new Error("模型没有生成下一题");
   }
   session.currentQuestion = next;
-  messages.push({ role: "assistant" as const, kind: "question", content: next.prompt ?? next.title, payload: focusPayload(session.nextFocus) });
+  messages.push({ role: "assistant" as const, kind: "question", content: next.prompt ?? next.title, payload: questionPayload(session) });
   return { session, messages };
 }

@@ -7,23 +7,9 @@ import type { Evaluation, SessionWithFocus } from "../../../shared/types.ts";
 
 const QUESTION = { title: "当前题？", standardAnswer: "**锚点**：`短句`\n\n1. **要点**：短句" };
 
-test("问满题量上限自动收尾：30 分钟折算 6 题", async () => {
-  const target = session({ mode: "interview" });
+test("旧场次超过原题量限制仍可继续", async () => {
   const result = await advanceInterview({
-    session: target, ending: false, listAttempts: () => [], questionCount: 6,
-    agent: {
-      async summarize() { return "本场总评"; },
-      async generateQuestion() { throw new Error("到了上限不该再出题"); },
-    },
-  });
-  assert.equal(result.session.status, "completed");
-  assert.deepEqual(result.messages.map((message) => message.kind), ["notice", "summary"]);
-  assert.match(String(result.messages[0].content), /已问满 6 题/);
-});
-
-test("没到题量上限照常出下一题", async () => {
-  const result = await advanceInterview({
-    session: session({ mode: "interview" }), ending: false, listAttempts: () => [], questionCount: 5,
+    session: session({ mode: "interview" }), ending: false, listAttempts: () => [], questionCount: 40,
     agent: {
       async summarize() { throw new Error("不该收尾"); },
       async generateQuestion() { return { ...QUESTION }; },
@@ -33,18 +19,6 @@ test("没到题量上限照常出下一题", async () => {
   assert.deepEqual(result.messages.map((message) => message.kind), ["question"]);
 });
 
-test("不限时场次按 60 分钟折算，问满 12 题同样收尾", async () => {
-  const result = await advanceInterview({
-    session: session({ mode: "interview", durationMinutes: 0 }), ending: false, listAttempts: () => [], questionCount: 12,
-    agent: {
-      async summarize() { return "本场总评"; },
-      async generateQuestion() { throw new Error("到了上限不该再出题"); },
-    },
-  });
-  assert.equal(result.session.status, "completed");
-  assert.match(String(result.messages[0].content), /已问满 12 题/);
-});
-
 test("末题归档后自动收尾，总评读取含末题的记录并保留回滚句柄", async () => {
   const attempts: Array<{ title: string; score: number; comment: string }> = [];
   const rollback = async () => {};
@@ -52,7 +26,7 @@ test("末题归档后自动收尾，总评读取含末题的记录并保留回�
   const result = await handleInterviewMessage({
     session: target, text: "回答",
     piAgent: { run: async () => ({ action: "answer", evaluation: { score: 83, comment: "末题点评" } }) },
-    archive: async () => { attempts.push({ title: QUESTION.title, score: 83, comment: "末题点评" }); return { rollback }; },
+    recordAnswer: async () => { attempts.push({ title: QUESTION.title, score: 83, comment: "末题点评" }); return { rollback }; },
     listAttempts: () => attempts,
     agent: { summarize: async ({ attempts: received }: { attempts: typeof attempts }) => {
       assert.deepEqual(received, [{ title: QUESTION.title, score: 83, comment: "末题点评" }]);
@@ -61,7 +35,7 @@ test("末题归档后自动收尾，总评读取含末题的记录并保留回�
   });
   assert.equal(result.session.status, "completed");
   assert.deepEqual(result.messages.map((message) => message.kind), ["evaluation", "answer", "summary"]);
-  assert.equal(result.rollbackArchive, rollback);
+  assert.equal(result.rollbackAnswer, rollback);
 });
 
 test("末题生成总评期间取消也回滚归档，不返回可提交结果", async () => {
@@ -70,7 +44,7 @@ test("末题生成总评期间取消也回滚归档，不返回可提交结果",
   await assert.rejects(handleInterviewMessage({
     session: session({ mode: "written", paperQuestions: [QUESTION], paperIndex: 0 }), text: "回答", signal: controller.signal,
     piAgent: { run: async () => ({ action: "answer", evaluation: { score: 83, comment: "点评" } }) },
-    archive: async () => ({ rollback: async () => { rolledBack = true; } }),
+    recordAnswer: async () => ({ rollback: async () => { rolledBack = true; } }),
     listAttempts: () => [],
     agent: { summarize: async () => { controller.abort(); return "总评"; } },
   }), /abort/i);
@@ -110,11 +84,11 @@ function makeEngine({
     calls.push("piAgent");
     return classifyAction === "followup" ? { action: "followup", reply: "答疑内容" } : { action: "answer", evaluation: evaluateResult };
   } };
-  const archive = async () => { calls.push("archive"); if (archiveError) throw archiveError; return archiveResult; };
+  const recordAnswer = async () => { calls.push("archive"); if (archiveError) throw archiveError; return archiveResult; };
   const listAttempts = (id: string) => { calls.push("listAttempts:" + id); return attempts; };
   const engine = {
     handle: (target: SessionWithFocus, text: string) =>
-      handleInterviewMessage({ session: target, text, piAgent, agent, archive, listAttempts }),
+      handleInterviewMessage({ session: target, text, piAgent, agent, recordAnswer, listAttempts }),
     advance: (target: SessionWithFocus, ending: boolean) =>
       advanceInterview({ session: target, ending, agent, listAttempts }),
     listAttempts,
@@ -205,7 +179,7 @@ test("面试结束后仍可追问：只答疑，不评分也不归档", async ()
   assert.deepEqual(calls, ["followupOnly:true"], "答疑必须明确告诉模型只回答问题");
   assert.deepEqual(result.messages.map((m) => m.kind), ["followup"]);
   assert.equal(result.messages[0].content, "这题的关键是先说结论再展开");
-  assert.equal(result.commitArchive, undefined, "追问不产生归档");
+  assert.equal(result.rollbackAnswer, undefined, "追问不产生归档");
 });
 
 test("结束后的追问被模型当成回答时也不评分，只回提示", async () => {
@@ -213,7 +187,7 @@ test("结束后的追问被模型当成回答时也不评分，只回提示", as
   const piAgent = { async run() { return { action: "answer", evaluation: { score: 100, comment: "满分" } }; } };
   const result = await handleInterviewFollowup({
     session: session({ status: "completed" }), text: "我的回答", piAgent,
-    archive: async () => { archived = true; return {}; },
+    recordAnswer: async () => { archived = true; return {}; },
   });
 
   assert.deepEqual(result.messages.map((m) => m.kind), ["followup"]);
@@ -233,25 +207,17 @@ test("结束后在对话框打「下一题」也不会出题", async () => {
   assert.match(result.messages[0].content, /已经结束/);
 });
 
-test("面试到时后拒绝迟到回答并直接收尾", async () => {
+test("旧场次超过原时间限制仍可作答", async () => {
   const { engine, calls } = makeEngine();
   const expired = session({ startedAt: "2020-01-01T00:00:00.000Z", durationMinutes: 1 });
 
   const result = await engine.handle(expired, "这是迟到的回答");
 
-  assert.equal(result.session.status, "completed");
-  assert.deepEqual(result.messages.map((message) => message.kind), ["summary"]);
-  assert.deepEqual(calls, ["listAttempts:s1", "summarize"], "不能再调用点评或归档");
+  assert.equal(result.session.status, "active");
+  assert.ok(result.messages.some((message) => message.kind === "evaluation"));
+  assert.ok(calls.length > 0);
 });
 
-test("归档被跳过时用 notice 告知，但点评和标准答案照常给", async () => {
-  const { engine } = makeEngine({ archiveResult: { notice: "未写入知识库：一级要点主句不得超过 30 字" } });
-  const result = await engine.handle(session(), "我的回答");
-
-  const kinds = result.messages.map((m) => m.kind);
-  assert.deepEqual(kinds, ["evaluation", "notice", "answer"]);
-  assert.match(result.messages[1].content, /30 字/);
-});
 
 test("按钮：下一题只出题，不点评（回答已经即时点评过）", async () => {
   const { engine, calls } = makeEngine();
@@ -303,4 +269,18 @@ test("书面测评：按钮推进整卷，答完最后一题自动结束", async
   const done = await engine.advance(first.session, false);
   assert.equal(done.session.status, "completed");
   assert.equal(done.messages.at(-1)?.kind, "summary");
+});
+
+test("模型拒绝追问时才读取下一个计划考点", async () => {
+  const calls: string[] = [];
+  const result = await advanceInterview({
+    session: session({ mode: "jd", chapterPath: "" }), ending: false,
+    prepareNext: async (adaptive: boolean) => { calls.push(adaptive ? "检查追问" : "使用计划"); },
+    agent: { generateQuestion: async () => calls.length === 1 ? null : {
+      title: "ArrayList 什么时候合适？", topic: "集合", series: "Java", phase: "basics",
+    } },
+  });
+  assert.deepEqual(calls, ["检查追问", "使用计划"]);
+  assert.match(result.messages[0].content, /ArrayList/);
+  assert.equal((result.messages[0].payload as { category: string }).category, "Java / 集合");
 });

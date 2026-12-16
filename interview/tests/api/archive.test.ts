@@ -23,13 +23,15 @@ for (const mode of ["interview", "jd"]) {
     const target = path.join(config.knowledgeRoot, chapter);
     fs.mkdirSync(path.dirname(target), { recursive: true });
     fs.writeFileSync(target, "---\ntitle: 状态机\n---\n");
+    let archiveStatus = "";
     let indexed: Record<string, unknown> | undefined;
     DatabaseSync.statement = (sql) => {
-      if (sql.startsWith("SELECT * FROM sessions")) return { get: () => ({ id: "refile-test", mode, chapter_path: "" }) };
+      if (sql.startsWith("SELECT * FROM sessions")) return { get: () => ({ id: "refile-test", mode, status: "completed", chapter_path: "" }) };
       if (sql.startsWith("SELECT * FROM attempts")) return { get: () => ({
-        id: 1, question_title: "为什么需要状态机？", source_path: chapter,
+        id: 1, archive_status: archiveStatus, raw_answer: "原始回答", question_title: "为什么需要状态机？", source_path: chapter,
         standard_answer: "**锚点**：`状态定义边界`\n\n1. **约束**：通过状态限制操作",
       }) };
+      if (sql.startsWith("UPDATE attempts SET archive_status")) return { run: (status) => { archiveStatus = String(status); } };
       if (sql.includes("WHERE normalized_title")) return { get: () => indexed };
       if (sql.startsWith("SELECT content_hash")) return { get: () => undefined };
       if (sql.startsWith("SELECT id FROM questions")) return { all: () => [] };
@@ -40,14 +42,14 @@ for (const mode of ["interview", "jd"]) {
       throw new Error(`未预期的查询：${sql}`);
     };
     const base = await serveRoutes(t, routes);
-    const response = await fetch(base + API.interviewArchiveAnswer("refile-test", 1), { method: "POST" });
+    const response = await fetch(base + API.interviewArchiveAnswer("refile-test", 1), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ confirmPublic: true }) });
     const result = await response.json() as { sourcePath: string; historyUrl: string };
     assert.equal(response.status, 200, JSON.stringify(result));
     assert.equal(result.sourcePath, chapter);
     assert.match(result.historyUrl, /状态机/);
     const written = fs.readFileSync(target, "utf8");
     assert.match(written, /## 为什么需要状态机？/);
-    const retry = await fetch(base + API.interviewArchiveAnswer("refile-test", 1), { method: "POST" });
+    const retry = await fetch(base + API.interviewArchiveAnswer("refile-test", 1), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ confirmPublic: true }) });
     assert.equal(retry.status, 200);
     assert.equal(fs.readFileSync(target, "utf8"), written, "再次重试不重复追加题目");
   });

@@ -7,18 +7,18 @@ import { API, PATTERN } from "../../shared/routes.ts";
 import { config } from "../infra/config/index.ts";
 import { isAllowedJob, isAllowedResume, readResume } from "../context.ts";
 import { EVENT } from "../../shared/events.ts";
-import { normalizeAnchor, slugify } from "../modules/archive/format.ts";
+import { normalizeAnchor } from "../modules/archive/format.ts";
 import { normalizeTitle } from "../modules/question/text.ts";
-import { expired } from "../modules/interview/timer.ts";
 import { discardInterviewSession } from "../modules/interview/discard.ts";
 import { deleteAgentSession } from "../agent/session.ts";
 import { removeWorkspace, workspacePathOf } from "../agent/workspace.ts";
 import { advanceInterview, handleInterviewFollowup, handleInterviewMessage, revealAnswer } from "../modules/interview/flow.ts";
-import { attemptMessageIds, followupsByAttempt } from "../modules/interview/transcript.ts";
+import { questionPayload } from "../modules/interview/plan.ts";
+import { attemptMessageIds, followupsByAttempt, questionStats } from "../modules/interview/transcript.ts";
 import { listRealInterviews, readRealInterview } from "../modules/interview/real.ts";
 import {
-  HR_CHAPTER, HR_SERIES, agent, archive, attemptStats, averageScore,
-  db, focusPayload, interviewRuns, messagesFor, persistTurn, piAgent, prepareGeneration, questionCount, questionIndex,
+  HR_CHAPTER, HR_SERIES, agent, recordAnswer, attemptStats, averageScore,
+  db, interviewRuns, messagesFor, persistTurn, piAgent, prepareGeneration, questionCount, questionIndex,
   rowToSession, ruleSnapshot, sessionLocks, listAttempts,
 } from "../context.ts";
 
@@ -28,11 +28,29 @@ function requireSession(id: string) {
   return session;
 }
 
-/** 0 = 不限时；其余收敛到 5～180 分钟，缺省 30 */
-function normalizeDuration(value: unknown): number {
-  const minutes = Number(value);
-  if (minutes === 0) return 0;
-  return Math.min(180, Math.max(5, minutes || 30));
+function visibleSession(session: ReturnType<typeof requireSession>) {
+  if (!session.settings?.full || session.status === "completed") return session;
+  const currentQuestion = session.currentQuestion && { ...session.currentQuestion, standardAnswer: "" };
+  return { ...session, currentQuestion, paperQuestions: [] };
+}
+
+function visibleMessages(session: ReturnType<typeof requireSession>) {
+  const messages = messagesFor(session.id);
+  return session.settings?.full && session.status !== "completed"
+    ? messages.filter((message) => !["evaluation", "answer"].includes(message.kind))
+    : messages;
+}
+
+function readSettings(body: any) {
+  const settings = body.settings ?? {};
+  return {
+    full: settings.full === true, autoArchive: false,
+    codingType: settings.codingType === "sql" ? "sql" : "algorithm",
+    codingDifficulty: ["easy", "medium", "hard"].includes(settings.codingDifficulty) ? settings.codingDifficulty : "easy",
+    level: ["intern", "junior", "mid", "senior"].includes(settings.level) ? settings.level : "junior",
+    project: ["facts", "technical", "mixed"].includes(settings.project) ? settings.project : "mixed",
+    adaptive: settings.adaptive !== false, autoNext: settings.autoNext === true,
+  };
 }
 
 export default [
@@ -48,14 +66,19 @@ export default [
       if (!isAllowedResume(body.resumePath, config.resumeDir) || !fs.existsSync(body.resumePath) || !fs.statSync(body.resumePath).isFile()) {
         throw new HttpError(400, "只能选择简历目录下的 Markdown / TXT / HTML 简历");
       }
-      const mode = ["interview", "coding", "written", "jd", "hr"].includes(body.mode) ? body.mode : "interview";
+      const settings = readSettings(body);
+      const requestedMode = ["interview", "coding", "written", "jd", "hr"].includes(body.mode) ? body.mode : "interview";
+      const mode = settings.full && requestedMode === "jd" ? "interview" : requestedMode;
       const jdMode = mode === "jd";
       // 人事面试不让人手选章节：行为面的题固定归到软素质文档，和岗位定制一样省掉这一步
       const hrMode = mode === "hr";
       if (hrMode && !questionIndex.topics().some((series: any) => series.chapters.some((chapter: any) => chapter.path === HR_CHAPTER))) {
         throw new HttpError(400, `人事面试需要知识库里有 ${HR_CHAPTER}，当前索引里没有`);
       }
-      const jdPath = String(body.jdPath ?? "").trim();
+      const requestedJob = String(body.jdPath ?? "").trim();
+      const jdPath = (settings.full || jdMode) && !/(^|[\\/])简历深挖(?:\.[^./\\]+)?$/u.test(requestedJob) ? requestedJob : "";
+      const resumeFocus = jdMode && !jdPath ? normalizeResumeFocus(body.resumeFocus) : "skill";
+      if (resumeFocus !== "project") settings.project = "mixed";
       if (jdPath && (!isAllowedJob(jdPath, config.resumeDir) || !fs.existsSync(jdPath) || !fs.statSync(jdPath).isFile())) {
         throw new HttpError(400, "目标岗位必须是简历目录下的 Markdown / TXT / HTML 文件");
       }
@@ -63,7 +86,7 @@ export default [
 
       // 岗位定制、「全部」章节（chapterPath 留空）都不指定具体章节，由模型按题目内容决定归档位置。
       // 但「全部」仍然锁着分类，分类必须真实存在 —— 否则会凭空造出一个新分类出来。
-      if (!jdMode && !hrMode) {
+      if (!settings.full && !jdMode && !hrMode && mode !== "coding") {
         if (!questionIndex.topics().some((series: any) => series.name === body.series)) {
           throw new HttpError(400, "请选择有效的知识分类");
         }
@@ -76,12 +99,13 @@ export default [
       const session = {
         id: randomUUID(),
         resumePath: body.resumePath,
-        series: jdMode ? "岗位定制" : hrMode ? HR_SERIES : body.series,
+        series: hrMode ? HR_SERIES : mode === "coding" ? "编码面试" : settings.full ? "完整模拟" : jdMode ? "岗位定制" : body.series,
         // 留空 = 选的是「全部」：本分类下由模型挑章节。岗位定制同样是空，只是它的分类也归模型定
-        chapterPath: jdMode ? "" : hrMode ? HR_CHAPTER : String(body.chapterPath ?? "").trim(),
+        chapterPath: hrMode ? HR_CHAPTER : settings.full || jdMode || mode === "coding" ? "" : String(body.chapterPath ?? "").trim(),
         mode,
-        // 0 表示不限时，其余按 5～180 分钟收敛
-        durationMinutes: normalizeDuration(body.durationMinutes),
+        // 兼容旧数据库字段，当前场次只累计用时
+        durationMinutes: 0,
+        settings,
         status: "active",
         startedAt: new Date().toISOString(),
         endedAt: null,
@@ -93,7 +117,7 @@ export default [
         // readResume 对 .md/.txt 原样读、对 .html 转 Markdown，JD 也走同一条路
         jdExcerpt: jdPath ? readResume(jdPath).slice(0, 8_000) : "",
         // 目标岗位为空（简历深挖）时也保留方向，技能/项目只圈定简历侧范围
-        resumeFocus: jdMode ? normalizeResumeFocus(body.resumeFocus) : "skill",
+        resumeFocus,
         paperQuestions: [],
         paperIndex: 0,
         pausedAt: null,
@@ -101,21 +125,30 @@ export default [
       } as any;
 
       if (session.mode === "written") {
-        const count = Math.min(10, Math.max(3, Math.floor(session.durationMinutes / 6)));
+        const count = session.settings.full ? 8 : 3;
         await prepareGeneration(session, count);
         session.paperQuestions = await agent.generatePaper({ session, count });
         session.currentQuestion = session.paperQuestions[0];
       } else {
-        await prepareGeneration(session, 1);
-        session.currentQuestion = await agent.generateQuestion({ session });
+        if (session.settings.full && ["interview", "jd", "hr"].includes(mode)) {
+          session.currentQuestion = {
+            title: "能做个简短的自我介绍吗？",
+            prompt: "先简单做个自我介绍吧。",
+            standardAnswer: "**锚点**：`身份 → 经历 → 匹配`\n用一句话交代身份，选一段相关经历说清自己的职责和成果，最后说明与岗位的匹配点。",
+            privateTopic: true,
+          };
+        } else {
+          await prepareGeneration(session, 1);
+          session.currentQuestion = await agent.generateQuestion({ session });
+        }
       }
       persistTurn(session, null, [{
         role: "assistant",
         kind: "question",
         content: session.currentQuestion.prompt ?? session.currentQuestion.title,
-        payload: focusPayload(session.nextFocus ?? session.nextFocuses?.[0]),
+        payload: questionPayload(session),
       }]);
-      return { session, messages: messagesFor(session.id) };
+      return { session: visibleSession(session), messages: visibleMessages(session) };
     },
   },
   {
@@ -124,10 +157,17 @@ export default [
     pattern: API.interviews,
     handler: () => {
       const rows = db.prepare(`SELECT id,series,chapter_path AS chapterPath,resume_path AS resumePath,mode,status,
-        jd_path AS jdPath,resume_focus AS resumeFocus,
+        jd_path AS jdPath,resume_focus AS resumeFocus, settings, paused_at AS pausedAt, paused_ms AS pausedMs,
         started_at AS startedAt,ended_at AS endedAt,duration_minutes AS durationMinutes,
         completed_count AS completedCount FROM sessions ORDER BY started_at DESC`).all();
       const stats = attemptStats(new Set(rows.map((row) => String(row.id))));
+      const kinds = new Map<string, Array<{ kind: string }>>();
+      for (const row of db.prepare("SELECT session_id,kind FROM messages WHERE kind IN ('question','evaluation','answer') ORDER BY id").all()) {
+        const id = String(row.session_id);
+        const messages = kinds.get(id) ?? [];
+        messages.push({ kind: String(row.kind) });
+        kinds.set(id, messages);
+      }
       const real = listRealInterviews(config.realInterviewDir);
       // 两边各自已按时间倒序，这里合并后再排一次，真实面试才能插在正确的位置
       return [
@@ -135,10 +175,12 @@ export default [
           const stat = stats.get(String(row.id));
           return {
             ...row,
+            settings: row.settings ? JSON.parse(String(row.settings)) : null,
             kind: "session",
-            questionCount: stat?.questions.size ?? 0,
-            archivedCount: stat?.archived.size ?? 0,
-            averageScore: averageScore(stat?.scores),
+            ...questionStats(kinds.get(String(row.id)) ?? []),
+            titles: Array.from(stat?.questions ?? []),
+            averageScore: row.status !== "completed" && row.settings && JSON.parse(String(row.settings)).full
+              ? null : averageScore(stat?.scores),
           };
         }),
         ...real,
@@ -164,56 +206,41 @@ export default [
     pattern: PATTERN.interview,
     handler: ({ params }) => {
       const session = requireSession(params.id);
-      return { session, messages: messagesFor(session.id) };
+      return { session: visibleSession(session), messages: visibleMessages(session) };
     },
   },
   {
-    /** 逐题点评与归档链接（历史详情页用） */
+    /** 面试历史详情 */
     method: "GET",
     pattern: PATTERN.interviewReport,
     handler: ({ params }) => {
       const session = requireSession(params.id);
+      if (session.settings?.full && session.status !== "completed") throw new HttpError(409, "面试结束后查看报告");
       const messages = messagesFor(session.id);
-      const attemptRows = asRows<{ id: number; questionTitle: string; questionId: string; sourcePath: string; rawAnswer: string; evaluation: string; standardAnswer: string; createdAt: string; revealed: number }>(
-        db.prepare("SELECT id,question_title AS questionTitle,question_id AS questionId,source_path AS sourcePath,raw_answer AS rawAnswer,evaluation,standard_answer AS standardAnswer,created_at AS createdAt,revealed FROM attempts WHERE session_id=? ORDER BY id").all(session.id),
+      const attemptRows = asRows<{ id: number; questionTitle: string; rawAnswer: string; evaluation: string; standardAnswer: string; createdAt: string; revealed: number }>(
+        db.prepare("SELECT id,question_title AS questionTitle,raw_answer AS rawAnswer,evaluation,standard_answer AS standardAnswer,created_at AS createdAt,revealed FROM attempts WHERE session_id=? ORDER BY id").all(session.id),
       )
         .map((row) => {
           const revealed = Number(row.revealed) === 1;
-          // 直接查看答案的题没作答，不算归档：不查题库，也就拿不到知识库 / 答题历史链接
-          const question = revealed ? null : row.questionId
-            ? db.prepare("SELECT source_path,history_url FROM questions WHERE id=?").get(row.questionId)
-            : db.prepare("SELECT source_path,history_url FROM questions WHERE normalized_title=?").get(normalizeTitle(String(row.questionTitle)));
-          const sourcePath = String(question?.source_path ?? row.sourcePath ?? "") || null;
           return {
             ...row,
             revealed,
-            // 历史记录里也统一成最初那版锚点写法（旧记录生成时可能漏了反引号）
             standardAnswer: normalizeAnchor(String(row.standardAnswer ?? "")),
             evaluation: JSON.parse(String(row.evaluation)),
-            historyUrl: question?.history_url ?? null,
-            sourcePath,
-            // 带锚点，否则只能落到知识库页面顶部、还得自己往下翻。
-            // 锚点用 slugify 生成，与 VuePress 渲染出的 h2 id 一致（已实测比对）。
-            knowledgeUrl: question && sourcePath
-              ? `/series/knowledge/${sourcePath.replace(/\.md$/, ".html")}#${slugify(String(row.questionTitle))}`
-              : null,
           };
         });
       // 追问不评分、不归档，但属于本场记录；挂到它发生时的题目下，历史详情里按题折叠回看
       const followups = followupsByAttempt(messages, attemptRows.length);
       const attempts = attemptRows.map((attempt, index) => ({ ...attempt, followups: followups[index] }));
-      // 查看答案的题没作答：不计题数、不算归档，与列表页 attemptStats 的口径保持一致
+      // 仅看参考答案的题不计分，与历史列表口径一致。
       const answered = attempts.filter((item) => !item.revealed);
-      const titles = new Set(answered.map((item) => item.questionTitle));
-      const archived = new Set(answered.filter((item) => item.knowledgeUrl).map((item) => item.questionTitle));
+
       return {
         session,
         messages,
         attempts,
-        docsBaseUrl: config.docsBaseUrl,
-        questionCount: titles.size,
-        archivedCount: archived.size,
-        averageScore: averageScore(attempts.filter((item: any) => !item.revealed).map((item: any) => Number(item.evaluation?.score ?? 0))),
+        ...questionStats(messages),
+        averageScore: averageScore(answered.map((item) => Number(item.evaluation?.score ?? 0))),
       };
     },
   },
@@ -253,33 +280,39 @@ export default [
         if (!action && !content) throw new HttpError(400, "消息不能为空");
 
         // 只有「下一题」会出题；出题前把已问过的题和本轮考点挂到 session 上供提示词使用
-        const wasExpired = expired(session);
-        if (action === "next" && !wasExpired) await prepareGeneration(session, 1);
+        if (action === "reveal" && session.settings?.full && session.status !== "completed") throw new HttpError(409, "完整面试结束后查看答案");
+        if ((action === "end" || /^(结束|结束面试|到此为止|end)$/iu.test(content))
+          && session.status === "active"
+          && !messagesFor(session.id).some((message) => ["answer", "followup", "evaluation"].includes(message.kind))) {
+          await discardSavedSession(session.id);
+          const payload = { session: { ...session, status: "completed", endedAt: new Date().toISOString() }, messages: [], discarded: true };
+          emit({ type: EVENT.result, data: payload });
+          if (streamResponse && !response.destroyed) response.end();
+          return streamResponse ? { handled: true } : payload;
+        }
+        const prepareNext = (allowAdaptive: boolean) => prepareGeneration(session, 1, allowAdaptive);
         // 本场已出过多少题：问满上限时 advanceInterview 会直接收尾
         const askedCount = questionCount(session.id);
-        const result = wasExpired
-          ? await advanceInterview({ session, ending: true, agent, listAttempts })
-          : action === "reveal"
+        const result = action === "reveal"
             ? revealAnswer({ session, db })
             : session.status !== "active"
               ? await handleInterviewFollowup({ session, text: content, piAgent, agent, onEvent: emit, signal: requestController.signal })
               : action
-                ? await advanceInterview({ session, ending: action === "end", agent, listAttempts, questionCount: askedCount })
+                ? await advanceInterview({ session, ending: action === "end", agent, listAttempts, questionCount: askedCount, prepareNext })
                 : await handleInterviewMessage({
-                  session, text: content, piAgent, agent, archive, listAttempts,
-                  onEvent: emit, signal: requestController.signal, questionCount: askedCount,
+                  session, text: content, piAgent, agent, recordAnswer, listAttempts,
+                  onEvent: emit, signal: requestController.signal, questionCount: askedCount, prepareNext,
                 });
 
         try {
           requestController.signal.throwIfAborted();
-          persistTurn(result.session, action || wasExpired ? null : (result.userText ?? content), result.messages);
-          result.commitArchive?.();
+          persistTurn(result.session, action ? null : (result.userText ?? content), result.messages);
         } catch (error) {
-          await result.rollbackArchive?.();
+          await result.rollbackAnswer?.();
           throw error;
         }
 
-        const payload = { session: result.session, messages: messagesFor(session.id) };
+        const payload = { session: visibleSession(result.session), messages: visibleMessages(result.session) };
         emit({ type: EVENT.result, data: payload });
         if (streamResponse) {
           if (!response.destroyed) {
@@ -334,15 +367,8 @@ export default [
       if (sessionLocks.has(params.id)) throw new HttpError(409, "当前会话正在处理消息，请稍后重试");
       const session = requireSession(params.id);
       sessionLocks.add(session.id);
-      const workspace = workspacePathOf(session.id);
       try {
-        await discardInterviewSession({
-          db,
-          sessionId: session.id,
-          forgetAgent: () => piAgent.forget(session.id),
-          deleteAgentSession: () => deleteAgentSession(session.id, workspace),
-          removeWorkspace: () => removeWorkspace(session.id),
-        });
+        await discardSavedSession(session.id);
         return { discarded: true };
       } finally {
         sessionLocks.delete(session.id);
@@ -380,59 +406,69 @@ export default [
     },
   },
   {
-    /**
-     * 二次优化：按用户输入的提示词重写某条标准答案或追问回应。
-     * 历史详情按 attemptId 定位；聊天里按 messageId 定位。只改本场记录，不动已归档题库。
-     */
+    /** 先生成预览，用户确认后再改本场记录；题库与原始回答不受影响。 */
     method: "POST",
     pattern: PATTERN.interviewOptimize,
     handler: async ({ params, body }) => {
       const session = requireSession(params.id);
+      const applying = body.apply === true;
       const instruction = String(body.instruction ?? "").trim();
-      if (!instruction) throw new HttpError(400, "请先写清楚想怎么优化");
+      if (!applying && !instruction) throw new HttpError(400, "请先写清楚想怎么优化");
       if (instruction.length > 500) throw new HttpError(400, "优化要求请控制在 500 字以内");
+      const proposed = String(body.content ?? "").trim();
+      if (applying && (!proposed || proposed.length > 10_000)) throw new HttpError(400, "优化结果为空或过长，请重新生成");
 
       const attemptId = Number(body.attemptId ?? 0);
-      if (attemptId) {
-        const row = db.prepare("SELECT id,question_title AS title,raw_answer AS rawAnswer,standard_answer AS standardAnswer FROM attempts WHERE id=? AND session_id=?")
-          .get(attemptId, session.id) as any;
-        if (!row) throw new HttpError(404, "作答记录不存在");
-        const before = String(row.standardAnswer ?? "");
-        const content = await agent.optimizeAnswer({
-          title: String(row.title ?? ""), answer: before, rawAnswer: String(row.rawAnswer ?? ""), instruction,
-        });
-        db.prepare("UPDATE attempts SET standard_answer=? WHERE id=?").run(content, row.id);
-        // 聊天里当时看到的那条答案跟着改，避免同一场前后两个版本
-        const message = db.prepare("SELECT id FROM messages WHERE session_id=? AND kind='answer' AND content=? ORDER BY id DESC LIMIT 1")
-          .get(session.id, before) as any;
-        if (message) db.prepare("UPDATE messages SET content=? WHERE id=?").run(content, message.id);
-        return { content };
-      }
-
       const messageId = Number(body.messageId ?? 0);
-      const message = messageId
-        ? db.prepare("SELECT id,kind,content FROM messages WHERE id=? AND session_id=?").get(messageId, session.id) as any
-        : null;
-      if (!message) throw new HttpError(404, "要优化的内容不存在");
-      if (message.kind === "followup") {
-        const question = db.prepare("SELECT content FROM messages WHERE session_id=? AND id<? AND role='user' ORDER BY id DESC LIMIT 1")
-          .get(session.id, message.id) as any;
-        const content = await agent.optimizeFollowup({
-          question: String(question?.content ?? ""), answer: String(message.content), instruction,
-        });
-        db.prepare("UPDATE messages SET content=? WHERE id=?").run(content, message.id);
-        return { content };
+      const target = body.target === "evaluation" ? "evaluation" : "answer";
+      const messages = messagesFor(session.id);
+      const attempts = asRows<{ id: number; title: string; rawAnswer: string; standardAnswer: string; evaluation: string }>(
+        db.prepare("SELECT id,question_title AS title,raw_answer AS rawAnswer,standard_answer AS standardAnswer,evaluation FROM attempts WHERE session_id=? ORDER BY id").all(session.id),
+      );
+      const selectedMessage = messageId ? messages.find((item) => item.id === messageId) : null;
+      const kind = selectedMessage?.kind ?? target;
+      if (!attemptId && !selectedMessage) throw new HttpError(404, "要优化的内容不存在");
+      if (!["answer", "evaluation", "followup"].includes(kind)) throw new HttpError(400, "这条消息不支持二次优化");
+
+      const index = attemptId
+        ? attempts.findIndex((item) => item.id === attemptId)
+        : attempts.findIndex((_item, i) => attemptMessageIds(messages, attempts.length, i).includes(messageId));
+      const attempt = attempts[index];
+      if (kind !== "followup" && !attempt) throw new HttpError(404, "作答记录不存在");
+      const blockIds = attempt ? attemptMessageIds(messages, attempts.length, index) : [];
+      const linkedMessage = selectedMessage ?? messages.find((item) => item.id !== undefined && blockIds.includes(item.id) && item.kind === kind);
+      const evaluation = attempt ? JSON.parse(attempt.evaluation) as { score: number; comment: string } : null;
+      const current = kind === "followup" ? String(selectedMessage?.content ?? "")
+        : kind === "evaluation" ? String(evaluation?.comment ?? "") : String(attempt?.standardAnswer ?? "");
+      if (!current) throw new HttpError(409, "原内容为空，无法优化");
+
+      if (!applying) {
+        const content = kind === "followup"
+          ? await agent.optimizeFollowup({
+              question: String(messages.filter((item) => item.id !== undefined && item.id < messageId && item.role === "user").at(-1)?.content ?? ""),
+              answer: current, instruction,
+            })
+          : kind === "evaluation"
+            ? await agent.optimizeEvaluation({ question: String(attempt.title), rawAnswer: String(attempt.rawAnswer), comment: current, score: Number(evaluation?.score ?? 0), instruction })
+            : await agent.optimizeAnswer({ title: String(attempt.title), rawAnswer: String(attempt.rawAnswer), answer: current, instruction });
+        return { content, original: current };
       }
-      if (message.kind === "answer") {
-        const before = String(message.content);
-        const content = await agent.optimizeAnswer({
-          title: questionBeforeMessage(message.id, session.id), answer: before, instruction,
-        });
-        db.prepare("UPDATE messages SET content=? WHERE id=?").run(content, message.id);
-        db.prepare("UPDATE attempts SET standard_answer=? WHERE session_id=? AND standard_answer=?").run(content, session.id, before);
-        return { content };
-      }
-      throw new HttpError(400, "这条消息不支持二次优化");
+      if (String(body.original ?? "") !== current) throw new HttpError(409, "原内容已变化，请重新生成预览");
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        if (kind === "followup") db.prepare("UPDATE messages SET content=? WHERE id=?").run(proposed, messageId);
+        if (kind === "answer") {
+          db.prepare("UPDATE attempts SET standard_answer=? WHERE id=?").run(proposed, attempt.id);
+          if (linkedMessage?.id !== undefined) db.prepare("UPDATE messages SET content=? WHERE id=?").run(proposed, linkedMessage.id);
+        }
+        if (kind === "evaluation") {
+          const updated = { ...evaluation, comment: proposed };
+          db.prepare("UPDATE attempts SET evaluation=? WHERE id=?").run(JSON.stringify(updated), attempt.id);
+          if (linkedMessage?.id !== undefined) db.prepare("UPDATE messages SET content=?,payload=? WHERE id=?").run(proposed, JSON.stringify(updated), linkedMessage.id);
+        }
+        db.exec("COMMIT");
+      } catch (error) { db.exec("ROLLBACK"); throw error; }
+      return { content: proposed };
     },
   },
 ] as Route[];
@@ -459,5 +495,15 @@ function setPaused(id: string, resume: boolean) {
     ? { ...session, status: "active", pausedAt: null, pausedMs: Number(session.pausedMs ?? 0) + Math.max(0, now - pausedAtMs) }
     : { ...session, status: "paused", pausedAt: new Date(now).toISOString() };
   persistTurn(next as any, null, []);
-  return { session: next, messages: messagesFor(session.id) };
+  return { session: visibleSession(next), messages: visibleMessages(next) };
+}
+
+async function discardSavedSession(id: string) {
+  const workspace = workspacePathOf(id);
+  await discardInterviewSession({
+    db, sessionId: id,
+    forgetAgent: () => piAgent.forget(id),
+    deleteAgentSession: () => deleteAgentSession(id, workspace),
+    removeWorkspace: () => removeWorkspace(id),
+  });
 }

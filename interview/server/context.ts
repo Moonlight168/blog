@@ -2,7 +2,6 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { InterviewAgent } from "./modules/interview/interviewer.ts";
-import { createArchive } from "./modules/archive/index.ts";
 import { config } from "./infra/config/index.ts";
 import { addMessage, openDatabase, rowToSession, saveSession } from "./db/index.ts";
 import { EmbeddingClient } from "./infra/external/embeddings.ts";
@@ -34,14 +33,6 @@ export const questionIndex = new QuestionIndex({ db, knowledgeRoot: config.knowl
 export const agent = new InterviewAgent({ config: config.chat, questionIndex });
 export const piAgent = new InterviewChatAgent({ config: config.chat });
 export const editorAgent = new DocumentEditorAgent({ config: config.chat });
-export const archiveWriter = createArchive({
-  questionIndex,
-  agent,
-  knowledgeRoot: config.knowledgeRoot,
-  privateHistoryRoot: config.privateHistoryRoot,
-  db,
-});
-
 /** 同一会话的消息串行处理；暂停/丢弃也要先看它。跨路由共享，故放在这里。 */
 export const sessionLocks = new Set<string>();
 
@@ -64,55 +55,22 @@ export const documentRuns = new Map<string, AbortController>();
 /** 每份文档最近一次改稿的结果（只在没在跑时读）：「改了」还是「失败了、错在哪」 */
 export const documentRunResults = new Map<string, { error?: string }>();
 
+export async function recordAnswer({ session, question, rawAnswer, evaluation }: {
+  session: Session; question: { title: string; standardAnswer?: unknown }; rawAnswer: string; evaluation: Evaluation;
+}) {
+  const key = `${session.id}:${session.completedCount ?? 0}:${normalizeTitle(question.title)}`;
+  const result = db.prepare(`INSERT INTO attempts
+    (session_id,question_title,raw_answer,evaluation,created_at,attempt_key,standard_answer) VALUES(?,?,?,?,?,?,?)`)
+    .run(session.id, question.title, rawAnswer, JSON.stringify(evaluation), new Date().toISOString(), key, String(question.standardAnswer ?? ""));
+  return { rollback: async () => { db.prepare("DELETE FROM attempts WHERE id=?").run(result.lastInsertRowid); } };
+}
+
 let archiveTail: Promise<void> = Promise.resolve();
-
-async function acquireArchiveLock(): Promise<() => void> {
-  let release!: () => void;
-  const current = new Promise<void>((resolve) => { release = resolve; });
-  const previous = archiveTail;
-  archiveTail = current;
-  await previous;
-  return release;
-}
-
-/** 归档一次作答要的全部输入 */
-export interface ArchiveInput {
-  session: Session;
-  question: { title: string; standardAnswer?: string };
-  rawAnswer: string;
-  evaluation: Evaluation;
-}
-
-export interface ArchiveOutcome {
-  commit?: () => void;
-  rollback?: () => Promise<void>;
-  [key: string]: unknown;
-}
-
-/** 归档写盘串行化：知识库题块与私有答题历史是「先读后写」，并发会互相覆盖。 */
-export async function archive(input: ArchiveInput): Promise<ArchiveOutcome> {
-  const release = await acquireArchiveLock();
-  let settled = false;
-  const unlock = () => { if (!settled) { settled = true; release(); } };
-  try {
-    const result = (await archiveWriter(input)) as ArchiveOutcome;
-    return {
-      ...result,
-      commit: unlock,
-      rollback: async () => {
-        try { await result?.rollback?.(); }
-        finally { unlock(); }
-      },
-    };
-  } catch (error) {
-    unlock();
-    throw error;
-  }
-}
-
-/** 补录要独占归档写盘，但不需要 createArchive 的 commit/rollback 协议 */
 export async function withArchiveLock<T>(run: () => Promise<T>): Promise<T> {
-  const release = await acquireArchiveLock();
+  let release!: () => void;
+  const previous = archiveTail;
+  archiveTail = new Promise<void>(resolve => { release = resolve; });
+  await previous;
   try { return await run(); } finally { release(); }
 }
 
@@ -147,17 +105,15 @@ export function persistTurn(session: Session, userContent: string | null, messag
 
 /** 每场面试的「题目数 / 已归档题目数 / 场均分」，列表和详情都用它，避免两处算法不一致。 */
 export function attemptStats(sessionIds: Set<string>) {
-  const stats = new Map<string, { questions: Set<string>; archived: Set<string>; scores: number[] }>();
+  const stats = new Map<string, { questions: Set<string>; scores: number[] }>();
   if (!sessionIds.size) return stats;
-  const known = new Set(db.prepare("SELECT normalized_title FROM questions").all().map((row) => String(row.normalized_title)));
-  for (const row of db.prepare("SELECT session_id, question_title, evaluation, revealed FROM attempts").all()) {
+  for (const row of db.prepare("SELECT session_id, question_title, evaluation, revealed, archive_status FROM attempts").all()) {
     const sessionId = String(row.session_id);
     if (!sessionIds.has(sessionId)) continue;
     // 直接查看答案的题不计分，也不该拉低场均分
     if (Number(row.revealed) === 1) continue;
-    const entry = stats.get(sessionId) ?? { questions: new Set<string>(), archived: new Set<string>(), scores: [] as number[] };
+    const entry = stats.get(sessionId) ?? { questions: new Set<string>(), scores: [] as number[] };
     entry.questions.add(String(row.question_title));
-    if (known.has(normalizeTitle(String(row.question_title)))) entry.archived.add(String(row.question_title));
     try { entry.scores.push(Number((JSON.parse(String(row.evaluation)) as Evaluation)?.score ?? 0)); } catch { /* 坏数据跳过 */ }
     stats.set(sessionId, entry);
   }
@@ -209,6 +165,11 @@ export function ruleSnapshot(): string {
  * 本场：这场答过的 + 当前这题；跨场：同简历（岗位定制时再加同 JD）最近答过的。
  */
 export function askedQuestionTitles(session: Session): string[] {
+  if (session.settings?.full) {
+    const questions = db.prepare("SELECT content FROM messages WHERE session_id=? AND kind='question' ORDER BY id DESC LIMIT 20")
+      .all(session.id).map((row) => String(row.content));
+    return [...new Set([session.currentQuestion?.title ?? "", ...questions].filter(Boolean))].slice(0, 20);
+  }
   const rows = db.prepare(`
     SELECT a.question_title AS title
     FROM attempts a JOIN sessions s ON s.id = a.session_id
@@ -237,10 +198,32 @@ function chapterNameOf(session: Session): string {
  * 考点计划按「简历 + JD」（或简历 + 章节）缓存、游标跨场共享，所以每题只多一次 SQL 读。
  * 计划生成失败时留空，出题自动退回「整篇简历」的老路。
  */
-export async function prepareGeneration(session: Session, count = 1): Promise<void> {
-  // 考点相关的字段是临时挂上去的（不落库），所以这里换一个更宽的视图来写
+export async function prepareGeneration(session: Session, count = 1, allowAdaptive = true): Promise<void> {
   const target = session as SessionWithFocus;
   target.askedQuestions = askedQuestionTitles(session);
+  target.nextFocus = undefined;
+  target.nextFocuses = undefined;
+  target.resumeSnippet = undefined;
+  target.adaptiveContext = undefined;
+  const prior = session.currentQuestion;
+  const completed = session.completedCount ?? 0;
+  if (allowAdaptive && count === 1 && session.mode !== "written" && session.settings?.adaptive && prior
+    && Number(prior.followupDepth ?? 0) < 2 && completed > 0) {
+    // 归档可能把题名换成题库标题，按原题的作答键匹配，跳过的题不会拿到上一题的回答。
+    const attemptKey = `${session.id}:${completed - 1}:${normalizeTitle(prior.title)}`;
+    const attempt = db.prepare("SELECT raw_answer FROM attempts WHERE attempt_key=? AND revealed=0").get(attemptKey);
+    const answer = String(attempt?.raw_answer ?? "").trim();
+    if (answer && !/^(?:不会|不知道|不了解|没做过|不清楚|跳过)[。！!…\s]*$/u.test(answer)) {
+      const phase = prior.phase === "basics" || prior.phase === "project" || prior.phase === "view" ? prior.phase : undefined;
+      target.adaptiveContext = { question: prior.title, answer: answer.slice(0, 1800), depth: Number(prior.followupDepth ?? 0) + 1, phase };
+      return;
+    }
+  }
+  if (session.mode === "coding") {
+    const row = db.prepare("SELECT COUNT(*) AS total FROM messages WHERE session_id=? AND kind='question' AND COALESCE(json_extract(payload, '$.followup'),0)=0").get(session.id);
+    target.codingIndex = Number(row?.total ?? 0);
+    return;
+  }
   const plan = await ensurePlan({ db, agent, questionIndex, session, chapterName: chapterNameOf(session) });
   const focuses = takeFocuses(db, plan, count);
   if (!focuses.length) return;

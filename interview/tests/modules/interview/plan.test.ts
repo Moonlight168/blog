@@ -155,3 +155,16 @@ test("focusPayload 只带前端要用的字段", () => {
     focus: { label: "A", section: "项目经历", index: 3, total: 18, round: 2 },
   });
 });
+
+test("综合练习让模型决定考点数量，按基础和同段经历成组保留超过 18 项的提纲", async () => {
+  const skills = Array.from({ length: 17 }, (_, n) => ({ label: "技能 " + n, phase: "basics" }));
+  const agent = { outlineResume: async () => ({ focuses: [
+    { label: "项目 A 的职责", anchor: "A", phase: "project" }, ...skills,
+    { label: "项目 B 的背景", anchor: "B", phase: "project" },
+    { label: "项目 A 的业务流程", anchor: "A", phase: "project" },
+  ] }) };
+  const session = makeSession({ mode: "jd", jdPath: "", resumeFocus: "mixed" });
+  const result = await resumeFocuses(agent, session);
+  assert.equal(result.length, 20);
+  assert.deepEqual(result.map(item => item.label), [...skills.map(item => item.label), "项目 A 的职责", "项目 A 的业务流程", "项目 B 的背景"]);
+});

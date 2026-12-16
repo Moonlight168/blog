@@ -251,16 +251,28 @@ async function writeQuestionBlock({ agent, knowledgeRoot, privateHistoryRoot, so
 }
 
 /** 补录：把归档时被跳过的一道题重新写进知识库（详情页的「再次归档」用）。 */
-export async function refileQuestion({ agent, questionIndex, knowledgeRoot, privateHistoryRoot, chapterPath, title, standardAnswer }: {
+export async function refileQuestion({ agent, questionIndex, knowledgeRoot, privateHistoryRoot, chapterPath, title, standardAnswer, rawAnswer, existing = false }: {
   agent: ArchiveAgent; questionIndex: ArchiveIndex; knowledgeRoot: string;
-  privateHistoryRoot: string; chapterPath: string; title: string; standardAnswer: string;
+  privateHistoryRoot: string; chapterPath: string; title: string; standardAnswer: string; rawAnswer?: string; existing?: boolean;
 }) {
-  const written = await writeQuestionBlock({
+  const [series] = chapterPath.split("/");
+  const chapter = path.basename(chapterPath, ".md");
+  const history = historyLocation({ privateHistoryRoot, series, chapter });
+  ensureInside(privateHistoryRoot, history.file);
+  const written = existing ? { ok: true as const, historyUrl: history.url } : await writeQuestionBlock({
     agent, knowledgeRoot, privateHistoryRoot, sourceRelative: chapterPath, title, standardAnswer,
     // 标题来自已有记录（可能被人工标了 ⭐ 表示真题），补录时不该因为这个被拦下
     allowStar: true,
   });
-  if (written.ok) await questionIndex.refresh();
+  if (written.ok) {
+    if (rawAnswer !== undefined) {
+      const original = fs.existsSync(history.file) ? fs.readFileSync(history.file, "utf8") : "";
+      const next = mergeHistory(original, { chapter, title, date: new Date().toISOString().slice(0, 10), rawAnswer });
+      fs.mkdirSync(path.dirname(history.file), { recursive: true });
+      fs.writeFileSync(history.file, next, "utf8");
+    }
+    await questionIndex.refresh();
+  }
   return written;
 }
 
@@ -281,88 +293,104 @@ export function createArchive({ questionIndex, agent, knowledgeRoot, privateHist
   return async ({ session, question, rawAnswer, evaluation }: {
     session: Session;
     /** topic / series 由模型自报 —— 岗位定制与「全部」两条路要靠它们定位章节 */
-    question: { title: string; standardAnswer?: string; topic?: string; series?: string };
+    question: { title: string; standardAnswer?: string; topic?: string; series?: string; privateTopic?: boolean };
     rawAnswer: string; evaluation: Evaluation;
   }) => {
     const attemptKey = `${session.id}:${session.completedCount ?? 0}:${normalizeTitle(question.title)}`;
     if (db.prepare("SELECT 1 FROM attempts WHERE attempt_key=?").get(attemptKey)) return;
-    const candidates = await questionIndex.candidates(question.title, 5);
-    const exact = candidates.find((candidate) => candidate.normalized_title === normalizeTitle(question.title));
-    const decision = exact ? { kind: "existing", questionId: exact.id } : await judgeDuplicateSafe(agent, question.title, candidates);
-    const decisionId = decision.kind === "existing" ? String(decision.questionId ?? "") : "";
-    if (decision.kind === "existing" && !candidates.some((candidate) => candidate.id === decisionId)) {
-      throw new Error(`模型判重返回了候选集之外的题目 ID：${decisionId || "(空)"}`);
-    }
-    const existing = decision.kind === "existing" ? questionIndex.getById(decisionId) : null;
-    if (decision.kind === "existing" && !existing) throw new Error(`判重命中的题目不存在：${decisionId}`);
-    const canonicalTitle = existing?.title ?? question.title;
-    // 会话指定了章节就归到那一章；没指定（岗位定制、「全部」）则由题目自带的 topic 定位：
-    // 岗位定制的分类也由模型定，「全部」则锁死在会话选的分类里
-    const sourceRelative = existing?.source_path
-      ?? (session.chapterPath
-        ? session.chapterPath
-        : await resolveOpenTarget({
-            question, knowledgeRoot, agent,
-            seriesScope: session.mode === "jd" ? "" : session.series,
-          }));
-    const sourceFile = path.join(knowledgeRoot, sourceRelative);
-    ensureInside(knowledgeRoot, sourceFile);
-    const series = sourceRelative.split("/")[0];
-    const chapter = path.basename(sourceRelative, ".md");
-    const history = historyLocation({ privateHistoryRoot, series, chapter });
-    ensureInside(privateHistoryRoot, history.file);
-
-    const date = new Date().toISOString().slice(0, 10);
-    const publicExisted = fs.existsSync(sourceFile);
-    const publicBefore = publicExisted ? fs.readFileSync(sourceFile, "utf8") : "";
-    const historyExisted = fs.existsSync(history.file);
-    const historyOriginal = historyExisted ? fs.readFileSync(history.file, "utf8") : "";
-    const historyNext = mergeHistory(historyOriginal, { chapter, title: canonicalTitle, date, rawAnswer });
-    let attemptId = null;
-    let notice = null;
-    let publicWritten = null;
-    let historyWritten = null;
-    try {
-      if (!existing) {
-        const written = await writeQuestionBlock({
-          agent, knowledgeRoot, privateHistoryRoot, sourceRelative,
-          title: question.title, standardAnswer: question.standardAnswer ?? "",
-        });
-        if (!written.ok) {
-          // 重写也救不回来才跳过入库；下面的回答记录照常写入，并把原因回报给调用方。
-          notice = `未写入知识库：${written.reason}`;
-          console.warn(`题目未写入知识库（${sourceRelative}）：${written.reason}`);
-        }
-      }
-      publicWritten = fs.existsSync(sourceFile) ? fs.readFileSync(sourceFile, "utf8") : null;
-      fs.mkdirSync(path.dirname(history.file), { recursive: true });
-      const historyTemp = `${history.file}.${process.pid}.tmp`;
-      fs.writeFileSync(historyTemp, historyNext, "utf8");
-      fs.renameSync(historyTemp, history.file);
-      historyWritten = historyNext;
-      const inserted = db.prepare("INSERT INTO attempts(session_id,question_title,raw_answer,evaluation,created_at,attempt_key,standard_answer,question_id,source_path) VALUES(?,?,?,?,?,?,?,?,?)")
-        .run(
-          session.id, canonicalTitle, rawAnswer, JSON.stringify(evaluation), new Date().toISOString(), attemptKey,
-          normalizeAnchor(question.standardAnswer ?? ""), decision.kind === "existing" ? decisionId : "", sourceRelative,
-        );
-      attemptId = inserted.lastInsertRowid;
-      await questionIndex.refresh();
-    } catch (error) {
-      restoreFileIfUnchanged(sourceFile, publicWritten, publicExisted, publicBefore);
-      restoreFileIfUnchanged(history.file, historyWritten, historyExisted, historyOriginal);
-      if (attemptId !== null) db.prepare("DELETE FROM attempts WHERE id=?").run(attemptId);
-      await questionIndex.refresh().catch(() => {});
-      throw error;
-    }
-    let rolledBack = false;
-    const rollback = async () => {
-      if (rolledBack) return;
-      rolledBack = true;
-      restoreFileIfUnchanged(sourceFile, publicWritten, publicExisted, publicBefore);
-      restoreFileIfUnchanged(history.file, historyWritten, historyExisted, historyOriginal);
-      if (attemptId !== null) db.prepare("DELETE FROM attempts WHERE id=?").run(attemptId);
-      await questionIndex.refresh().catch(() => {});
+    const privateQuestion = question.privateTopic || session.mode === "hr"
+      || (session.mode === "jd" && session.resumeFocus === "project")
+      || /你(?:们|的|在|负责)|我的项目|我负责|项目中你/.test(question.title + " " + (question.standardAnswer ?? ""));
+    const saveOnly = (status: "pending" | "failed"): { notice?: string; rollback: () => Promise<void> } => {
+      const result = db.prepare("INSERT INTO attempts(session_id,question_title,raw_answer,evaluation,created_at,attempt_key,standard_answer,source_path,archive_status) VALUES(?,?,?,?,?,?,?,?,?)")
+        .run(session.id, question.title, rawAnswer, JSON.stringify(evaluation), new Date().toISOString(),
+          attemptKey, normalizeAnchor(question.standardAnswer ?? ""), session.chapterPath, status);
+      return { rollback: async () => { db.prepare("DELETE FROM attempts WHERE id=?").run(result.lastInsertRowid); } };
     };
-    return { ...(notice ? { notice } : {}), rollback };
+    if (session.settings && (!session.settings.autoArchive || privateQuestion)) return saveOnly("pending");
+    try {
+      const candidates = await questionIndex.candidates(question.title, 5);
+      const exact = candidates.find((candidate) => candidate.normalized_title === normalizeTitle(question.title));
+      const decision = exact ? { kind: "existing", questionId: exact.id } : await judgeDuplicateSafe(agent, question.title, candidates);
+      const decisionId = decision.kind === "existing" ? String(decision.questionId ?? "") : "";
+      if (decision.kind === "existing" && !candidates.some((candidate) => candidate.id === decisionId)) {
+        throw new Error(`模型判重返回了候选集之外的题目 ID：${decisionId || "(空)"}`);
+      }
+      const existing = decision.kind === "existing" ? questionIndex.getById(decisionId) : null;
+      if (decision.kind === "existing" && !existing) throw new Error(`判重命中的题目不存在：${decisionId}`);
+      const canonicalTitle = existing?.title ?? question.title;
+      // 会话指定了章节就归到那一章；没指定（岗位定制、「全部」）则由题目自带的 topic 定位：
+      // 岗位定制的分类也由模型定，「全部」则锁死在会话选的分类里
+      const sourceRelative = existing?.source_path
+        ?? (session.chapterPath
+          ? session.chapterPath
+          : await resolveOpenTarget({
+              question, knowledgeRoot, agent,
+              seriesScope: session.settings?.full || session.mode === "jd" ? "" : session.series,
+            }));
+      const sourceFile = path.join(knowledgeRoot, sourceRelative);
+      ensureInside(knowledgeRoot, sourceFile);
+      const series = sourceRelative.split("/")[0];
+      const chapter = path.basename(sourceRelative, ".md");
+      const history = historyLocation({ privateHistoryRoot, series, chapter });
+      ensureInside(privateHistoryRoot, history.file);
+
+      const date = new Date().toISOString().slice(0, 10);
+      const publicExisted = fs.existsSync(sourceFile);
+      const publicBefore = publicExisted ? fs.readFileSync(sourceFile, "utf8") : "";
+      const historyExisted = fs.existsSync(history.file);
+      const historyOriginal = historyExisted ? fs.readFileSync(history.file, "utf8") : "";
+      const historyNext = mergeHistory(historyOriginal, { chapter, title: canonicalTitle, date, rawAnswer });
+      let attemptId = null;
+      let notice = null;
+      let publicWritten = null;
+      let historyWritten = null;
+      try {
+        if (!existing) {
+          const written = await writeQuestionBlock({
+            agent, knowledgeRoot, privateHistoryRoot, sourceRelative,
+            title: question.title, standardAnswer: question.standardAnswer ?? "",
+          });
+          if (!written.ok) {
+            // 重写也救不回来才跳过入库；下面的回答记录照常写入，并把原因回报给调用方。
+            notice = `未写入知识库：${written.reason}`;
+            console.warn(`题目未写入知识库（${sourceRelative}）：${written.reason}`);
+          }
+        }
+        publicWritten = fs.existsSync(sourceFile) ? fs.readFileSync(sourceFile, "utf8") : null;
+        fs.mkdirSync(path.dirname(history.file), { recursive: true });
+        const historyTemp = `${history.file}.${process.pid}.tmp`;
+        fs.writeFileSync(historyTemp, historyNext, "utf8");
+        fs.renameSync(historyTemp, history.file);
+        historyWritten = historyNext;
+        const inserted = db.prepare("INSERT INTO attempts(session_id,question_title,raw_answer,evaluation,created_at,attempt_key,standard_answer,question_id,source_path,archive_status) VALUES(?,?,?,?,?,?,?,?,?,?)")
+          .run(
+            session.id, canonicalTitle, rawAnswer, JSON.stringify(evaluation), new Date().toISOString(), attemptKey,
+            normalizeAnchor(question.standardAnswer ?? ""), decision.kind === "existing" ? decisionId : "", sourceRelative,
+            notice ? "failed" : existing ? "linked" : "archived",
+          );
+        attemptId = inserted.lastInsertRowid;
+        await questionIndex.refresh();
+      } catch (error) {
+        restoreFileIfUnchanged(sourceFile, publicWritten, publicExisted, publicBefore);
+        restoreFileIfUnchanged(history.file, historyWritten, historyExisted, historyOriginal);
+        if (attemptId !== null) db.prepare("DELETE FROM attempts WHERE id=?").run(attemptId);
+        await questionIndex.refresh().catch(() => {});
+        throw error;
+      }
+      let rolledBack = false;
+      const rollback = async () => {
+        if (rolledBack) return;
+        rolledBack = true;
+        restoreFileIfUnchanged(sourceFile, publicWritten, publicExisted, publicBefore);
+        restoreFileIfUnchanged(history.file, historyWritten, historyExisted, historyOriginal);
+        if (attemptId !== null) db.prepare("DELETE FROM attempts WHERE id=?").run(attemptId);
+        await questionIndex.refresh().catch(() => {});
+      };
+      return { ...(notice ? { notice } : {}), rollback };
+    } catch (error) {
+      if (!session.settings) throw error;
+      return { ...saveOnly("failed"), notice: "自动归档失败" };
+    }
   };
 }

@@ -5,10 +5,8 @@ import { routes } from "./api/index.ts";
 import { createRequestHandler } from "./api/router.ts";
 import { serveStatic } from "./static.ts";
 import { config } from "./infra/config/index.ts";
-import { advanceInterview } from "./modules/interview/flow.ts";
-import { expired } from "./modules/interview/timer.ts";
 import {
-  agent, db, listAttempts, persistTurn, questionIndex, rowToSession, sessionLocks,
+  questionIndex,
 } from "./context.ts";
 
 /**
@@ -30,25 +28,6 @@ fs.watch(config.knowledgeRoot, { recursive: true }, (_event, filename) => {
 });
 
 const server = http.createServer(createRequestHandler(routes, serveStatic));
-
-/** 超时巡检：到点的会话自动收尾，否则用户关掉页面后那场会一直挂在 active */
-setInterval(async () => {
-  const rows = db.prepare("SELECT * FROM sessions WHERE status='active'").all();
-  for (const row of rows) {
-    const session = rowToSession(row as never);
-    if (!session) continue;
-    if (!expired(session) || sessionLocks.has(session.id)) continue;
-    sessionLocks.add(session.id);
-    try {
-      const result = await advanceInterview({ session, ending: true, agent, listAttempts });
-      persistTurn(result.session, null, result.messages);
-    } catch (error) {
-      console.error(`会话 ${session.id} 自动结束失败`, error);
-    } finally {
-      sessionLocks.delete(session.id);
-    }
-  }
-}, 5_000).unref();
 
 server.listen(config.port, config.host, () => {
   console.log(`面试助手：http://${config.host}:${config.port}`);

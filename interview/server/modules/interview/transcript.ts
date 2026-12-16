@@ -82,3 +82,19 @@ export function attemptMessageIds(messages: Message[], attemptCount: number, att
   if (answered.length !== attemptCount) return [];
   return answered[attemptIndex]?.ids ?? [];
 }
+
+export function questionStats(messages: Array<{ kind: string }>) {
+  const questions: Array<"pending" | "viewed" | "answered"> = [];
+  for (const { kind } of messages) {
+    const index = questions.length - 1;
+    if (kind === "question") questions.push("pending");
+    else if (index >= 0 && kind === "evaluation") questions[index] = "answered";
+    else if (index >= 0 && kind === "answer" && questions[index] === "pending") questions[index] = "viewed";
+  }
+  return {
+    questionCount: questions.length,
+    answeredCount: questions.filter(state => state === "answered").length,
+    viewedCount: questions.filter(state => state === "viewed").length,
+    unansweredCount: questions.filter(state => state === "pending").length,
+  };
+}

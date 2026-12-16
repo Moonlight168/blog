@@ -76,7 +76,9 @@ export function openDatabase(file: string): Db {
   // 暂停：paused_at 非空表示正在暂停中，paused_ms 是累计已暂停时长（超时判定要扣除）
   if (!columns.has("paused_at")) db.exec("ALTER TABLE sessions ADD COLUMN paused_at TEXT");
   if (!columns.has("paused_ms")) db.exec("ALTER TABLE sessions ADD COLUMN paused_ms INTEGER NOT NULL DEFAULT 0");
+  if (!columns.has("settings")) db.exec("ALTER TABLE sessions ADD COLUMN settings TEXT");
   const attemptColumns = new Set(db.prepare("PRAGMA table_info(attempts)").all().map((row) => String(row.name)));
+  if (!attemptColumns.has("archive_status")) db.exec("ALTER TABLE attempts ADD COLUMN archive_status TEXT");
   if (!attemptColumns.has("attempt_key")) db.exec("ALTER TABLE attempts ADD COLUMN attempt_key TEXT");
   // 归档时被跳过的题，之后要靠它补录
   if (!attemptColumns.has("standard_answer")) db.exec("ALTER TABLE attempts ADD COLUMN standard_answer TEXT NOT NULL DEFAULT ''");
@@ -88,9 +90,9 @@ export function openDatabase(file: string): Db {
   return db;
 }
 
-/** 简历聚焦方向只认 skill / project，其他一律回落技能（老数据、异常值都走这里） */
+/** 简历聚焦方向识别技能、项目和综合，其他一律回落技能（老数据、异常值都走这里） */
 export function normalizeResumeFocus(value: unknown): ResumeFocus {
-  return value === "project" ? "project" : "skill";
+  return value === "project" || value === "mixed" ? value : "skill";
 }
 
 export function rowToSession(row: SessionRow | undefined | null): Session | null {
@@ -105,14 +107,15 @@ export function rowToSession(row: SessionRow | undefined | null): Session | null
     jdPath: row.jd_path ?? "", jdExcerpt: row.jd_excerpt ?? "",
     resumeFocus: normalizeResumeFocus(row.resume_focus),
     paperQuestions: JSON.parse(row.paper_questions || "[]"), paperIndex: row.paper_index ?? 0,
+    settings: row.settings ? JSON.parse(row.settings) : undefined,
     pausedAt: row.paused_at ?? null, pausedMs: row.paused_ms ?? 0,
   };
 }
 
 export function saveSession(db: Db, session: Session): void {
   db.prepare(`INSERT INTO sessions
-    (id,resume_path,series,chapter_path,mode,duration_minutes,status,started_at,ended_at,current_question,completed_count,skill_snapshot,resume_excerpt,jd_path,jd_excerpt,resume_focus,paper_questions,paper_index,paused_at,paused_ms)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+    (id,resume_path,series,chapter_path,mode,duration_minutes,status,started_at,ended_at,current_question,completed_count,skill_snapshot,resume_excerpt,jd_path,jd_excerpt,resume_focus,paper_questions,paper_index,paused_at,paused_ms,settings)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
     ON CONFLICT(id) DO UPDATE SET status=excluded.status,ended_at=excluded.ended_at,current_question=excluded.current_question,
       completed_count=excluded.completed_count,paper_index=excluded.paper_index,
       paused_at=excluded.paused_at,paused_ms=excluded.paused_ms`)
@@ -122,7 +125,7 @@ export function saveSession(db: Db, session: Session): void {
       session.jdPath ?? "", session.jdExcerpt ?? "",
       normalizeResumeFocus(session.resumeFocus),
       JSON.stringify(session.paperQuestions ?? []), session.paperIndex ?? 0,
-      session.pausedAt ?? null, session.pausedMs ?? 0);
+      session.pausedAt ?? null, session.pausedMs ?? 0, JSON.stringify(session.settings) ?? null);
 }
 
 export function addMessage(db: Db, sessionId: string, message: Message): void {

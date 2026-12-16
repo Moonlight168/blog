@@ -6,6 +6,7 @@ import { renderMarkdown } from "../lib/markdown";
 import { API } from "../../shared/routes.ts";
 import { useDocumentEditor, type Commit } from "../composables/useDocumentEditor";
 import ChatJumps from "../components/ChatJumps.vue";
+import PdfPages from "../components/PdfPages.vue";
 import HtmlPreview from "../components/HtmlPreview.vue";
 
 interface ResumeFile { file: string; name: string }
@@ -29,10 +30,15 @@ const pathPickerEnabled = ref(true);
 /** 生成 PDF 期间显示骨架，避免白屏 */
 const pdfUrl = ref("");
 const pdfError = ref("");
-/** 预览栏是否切到编辑态 */
 const stalePreview = ref(false);
-/** 预览窗格渲染哪种：HTML 打开即出，PDF 与导出版式一致（默认 HTML） */
 const previewMode = ref<"html" | "pdf">("html");
+let preview: { file: string; html: string; id: string; blob: Blob } | undefined;
+let disposed = false;
+function clearPdf() {
+  if (pdfUrl.value) URL.revokeObjectURL(pdfUrl.value);
+  pdfUrl.value = "";
+  preview = undefined;
+}
 let previewQueued = false;
 
 /** 简历页没有「写作依据」这层选择，调用时就不带 */
@@ -134,41 +140,43 @@ async function switchFile(next: string) {
   await load(next);
 }
 
-/**
- * 生成预览。
- * 桌面端渲染成 PDF（每次约 2～3 秒，所以不做逐键实时，由刷新按钮、保存、撤销/重做和 AI 改写触发）；
- * 手机端没有内嵌 PDF 阅读器，直接把 HTML 放进 iframe 显示。
- */
-async function refreshPdf() {
+
+function switchPreviewMode(mode: "html" | "pdf") {
+  previewMode.value = mode;
+  if (mode === "html") {
+    stalePreview.value = false;
+  } else if (!rendering.value && (!preview || preview.file !== file.value || preview.html !== html.value)) {
+    void refreshPdf();
+  }
+}
+
+async function refreshPdf(forExport = false) {
   if (rendering.value) { previewQueued = true; return; }
   rendering.value = true;
   pdfError.value = "";
   try {
     await syncFromDisk();
-    if (!html.value.trim()) { previewHtml.value = ""; return; }
-
-    // HTML 模式不用排版，直接把当前内容交给 iframe
-    if (previewMode.value === "html") {
-      previewHtml.value = html.value;
+    clearPdf();
+    if (!forExport && previewMode.value === "html") {
       stalePreview.value = false;
       return;
     }
-
+    const source = { file: file.value, html: html.value };
+    if (!source.html.trim() || disposed) return;
     const response = await fetch(API.documentPdf("resume"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       // 带上 file：照片是同目录下的相对路径，服务端要靠它把渲染基准钉回简历目录
-      body: JSON.stringify({ file: file.value, html: html.value }),
+      body: JSON.stringify({ ...source, keepForExport: !downloadMode.value }),
     });
     if (!response.ok) {
       const detail = await response.json().catch(() => ({ error: `HTTP ${response.status}` }));
       throw new Error(detail.error || `生成预览失败（HTTP ${response.status}）`);
     }
     const blob = await response.blob();
-    if (pdfUrl.value) URL.revokeObjectURL(pdfUrl.value);
-    // #zoom=page-width 让 PDF 阅读器按**栏宽**适配打开。A4 是 794px 宽，预览栏常常比它窄，
-    // 按真实大小（#zoom=100）会把右边裁掉——而简历的右半截正是照片和联系方式。
-    pdfUrl.value = `${URL.createObjectURL(blob)}#zoom=page-width`;
+    if (disposed || file.value !== source.file || html.value !== source.html) return;
+    preview = { ...source, blob, id: response.headers.get("X-Preview-Id") ?? "" };
+    pdfUrl.value = URL.createObjectURL(blob);
     stalePreview.value = false;
   } catch (error) {
     pdfError.value = (error as Error).message;
@@ -181,39 +189,18 @@ async function refreshPdf() {
   }
 }
 
-/** 切换预览方式：HTML 直接渲染当前内容，PDF 才走排版 */
-function switchPreviewMode(next: "html" | "pdf") {
-  if (previewMode.value === next) return;
-  previewMode.value = next;
-  if (next === "html") {
-    previewHtml.value = html.value;
-    stalePreview.value = false;
-    return;
-  }
-  void refreshPdf();
-}
-
-/** 编辑完切回预览：HTML 重渲染不花时间，PDF 仍等「刷新预览」 */
 function togglePreviewEditing() {
   toggleEditing();
-  if (!editing.value && previewMode.value === "html") {
-    previewHtml.value = html.value;
-    stalePreview.value = false;
-  }
+  if (!editing.value) switchPreviewMode(previewMode.value);
 }
-
-// ---- 历史版本预览（桌面走 PDF：老版本的 HTML 直接塞进页面会把它的 <style> 也带进来；手机走 iframe，样式自带隔离）----
-
 const previewLoading = ref(false);
 const previewUrl = ref("");
-/** 手机端的 HTML 预览：主预览与历史预览各存一份 */
-const previewHtml = ref("");
-const historyHtml = ref("");
+
 
 function dropPreview() {
   if (previewUrl.value) URL.revokeObjectURL(previewUrl.value);
   previewUrl.value = "";
-  historyHtml.value = "";
+
 }
 
 async function previewCommit(hash: string) {
@@ -225,10 +212,7 @@ async function previewCommit(hash: string) {
       body: JSON.stringify({ file: file.value, hash }),
     });
     dropPreview();
-    if (narrow.value) {
-      historyHtml.value = data.html;
-      return;
-    }
+
     const response = await fetch(API.documentPdf("resume"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -239,9 +223,7 @@ async function previewCommit(hash: string) {
       throw new Error(detail.error || `生成这一版的预览失败（HTTP ${response.status}）`);
     }
     const blob = await response.blob();
-    // 历史预览用 page-fit：目的是「一眼看全这一版长什么样」。用 100%（真实大小）页面会超出这一栏，
-    // 于是阅读器出现滚动条、外层再来一根——就是那对「双滚动条」。主预览仍用 page-width。
-    previewUrl.value = `${URL.createObjectURL(blob)}#zoom=page-fit`;
+    previewUrl.value = URL.createObjectURL(blob);
   } catch (error) {
     // 取不到就把选中和画面一起清掉：留着上一版的预览配着新的哈希，
     // 底下那个「回滚到这一版」就指向了一个根本没加载出来的版本
@@ -317,22 +299,8 @@ async function saveExportDir() {
   }
 }
 
-/** 手机端导出：PDF 交给浏览器下载管理，不再往服务器的导出目录里写 */
-async function downloadPdf(wanted: string) {
-  const response = await fetch(API.documentDownload("resume"), {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ file: file.value, html: html.value, name: wanted }),
-  });
-  if (!response.ok) {
-    const detail = await response.json().catch(() => ({ error: `HTTP ${response.status}` }));
-    throw new Error(detail.error || `导出失败（HTTP ${response.status}）`);
-  }
-  const blob = await response.blob();
-  // 文件名从响应头取（服务端已按简历名兜底并编码），取不到就自己拼
-  const disposition = response.headers.get("Content-Disposition") ?? "";
-  const encoded = /filename\*=UTF-8''([^;]+)/i.exec(disposition)?.[1];
-  const fileName = encoded ? decodeURIComponent(encoded) : `${wanted || name.value}.pdf`;
+function downloadPdf(wanted: string, blob: Blob) {
+  const fileName = (wanted.trim() || name.value).replace(/[\\/:*?"<>|]/g, "").replace(/\.pdf$/i, "") + ".pdf";
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
@@ -348,8 +316,15 @@ async function doExport(nameOverride?: string) {
   const wanted = nameOverride ?? exportName.value;
   exporting.value = true;
   try {
+    if (rendering.value) throw new Error("正在排版，请稍后再导出");
+    if (!preview || preview.file !== file.value || preview.html !== html.value || (!downloadMode.value && !preview.id)) {
+      await refreshPdf(true);
+    }
+    if (!preview || preview.file !== file.value || preview.html !== html.value) {
+      throw new Error(pdfError.value || "内容已变化，请刷新预览");
+    }
     if (downloadMode.value) {
-      await downloadPdf(wanted);
+      downloadPdf(wanted, preview.blob);
       exportOpen.value = false;
       exportName.value = (wanted || name.value).replace(/\.pdf$/i, "");
       lastExportName.value = exportName.value;
@@ -357,9 +332,10 @@ async function doExport(nameOverride?: string) {
       toast.success("已交给浏览器下载，可在通知栏或下载列表查看");
       return;
     }
+    if (!preview.id) throw new Error("请更新服务端后重新预览");
     const data = await api<{ path: string; name: string; bytes: number }>(API.documentExport("resume"), {
       method: "POST",
-      body: JSON.stringify({ file: file.value, html: html.value, name: wanted }),
+      body: JSON.stringify({ file: file.value, html: html.value, previewId: preview.id, name: wanted }),
     });
     exportOpen.value = false;
     // 记住这次用的名字，锁定导出时直接复用
@@ -419,9 +395,7 @@ const syncNarrow = () => {
   const next = narrowQuery?.matches ?? false;
   if (next === narrow.value) return;
   narrow.value = next;
-  // 换布局后预览形态也变了（PDF ↔ HTML），立刻按新形态重算一次
-  if (html.value.trim()) void refreshPdf();
-  if (previewHash.value) void previewCommit(previewHash.value);
+
 };
 
 function clampNarrowSize(px: number) {
@@ -504,6 +478,9 @@ onMounted(() => {
   if (bodyEl.value) observer.observe(bodyEl.value);
 });
 onBeforeUnmount(() => {
+  disposed = true;
+  clearPdf();
+  dropPreview();
   observer?.disconnect();
   narrowQuery?.removeEventListener("change", syncNarrow);
 });
@@ -523,7 +500,7 @@ onMounted(async () => {
         <n-button size="small" :disabled="busy || !canRedo" @click="redo">前进 →</n-button>
         <!-- 和自我介绍同一处、同一套写法：数的是回撤栈里的位置，不是 git 的「第几版」 -->
         <span class="si-count">步骤 {{ cursor + 1 }}/{{ versions.length }}</span>
-        <n-button size="small" :loading="rendering" :disabled="busy" @click="refreshPdf">
+        <n-button size="small" :loading="rendering" :disabled="busy" @click="refreshPdf()">
           {{ stalePreview ? "● 刷新预览" : "刷新预览" }}
         </n-button>
       </div>
@@ -535,7 +512,7 @@ onMounted(async () => {
         <n-button size="small" @click="openHistory">历史</n-button>
         <n-button size="small" type="primary" :loading="saving" :disabled="busy || !uncommitted" @click="save">保存</n-button>
         <n-button size="small" :loading="discarding" :disabled="busy || !uncommitted" @click="discard">放弃改动</n-button>
-        <n-button size="small" :loading="exporting" :disabled="busy" @click="openExport">{{ downloadMode ? "下载 PDF" : "导出 PDF" }}</n-button>
+        <n-button size="small" :loading="exporting" :disabled="busy || rendering" @click="openExport">{{ downloadMode ? "下载 PDF" : "导出 PDF" }}</n-button>
         <button
           class="re-lock"
           :class="{ locked: exportLocked }"
@@ -568,24 +545,14 @@ onMounted(async () => {
         <template #1>
         <section class="re-pane">
           <div class="re-pane-head">
-            <span>{{ editing ? "编辑（HTML）" : previewMode === "html" ? "预览（HTML）" : "预览（A4 · 与导出同一份 PDF）" }}</span>
+            <span>{{ editing ? "编辑（HTML）" : previewMode === "html" ? "预览（HTML）" : "预览（A4 · PDF）" }}</span>
             <div class="re-head-actions">
               <button class="si-mode" :disabled="busy" @click="togglePreviewEditing">{{ editing ? "完成" : "编辑" }}</button>
               <div v-if="!editing" class="re-view-modes">
-                <button
-                  type="button"
-                  class="re-view-mode"
-                  :class="{ active: previewMode === 'html' }"
-                  :disabled="busy"
-                  @click="switchPreviewMode('html')"
-                >HTML</button>
-                <button
-                  type="button"
-                  class="re-view-mode"
-                  :class="{ active: previewMode === 'pdf' }"
-                  :disabled="busy"
-                  @click="switchPreviewMode('pdf')"
-                >PDF</button>
+                <button v-for="mode in (['html', 'pdf'] as const)" :key="mode" type="button"
+                  class="re-view-mode" :class="{ active: previewMode === mode }"
+                  :aria-pressed="previewMode === mode" :disabled="busy"
+                  @click="switchPreviewMode(mode)">{{ mode.toUpperCase() }}</button>
               </div>
             </div>
           </div>
@@ -598,16 +565,13 @@ onMounted(async () => {
             @input="onInput"
           />
           <div v-else class="re-preview">
-            <!-- HTML 模式：整份 HTML 放进 iframe，样式与照片都在 -->
-            <template v-if="previewMode === 'html'">
-              <HtmlPreview v-if="previewHtml" :html="previewHtml" :file="file" title="简历预览" />
-              <p v-else class="muted">点「刷新预览」生成 HTML 预览</p>
-            </template>
+            <HtmlPreview v-if="previewMode === 'html'" :html="html" :file="file" title="简历预览" />
             <div v-else-if="rendering" class="re-preview-loading">
               <span class="re-spinner" />
               <p>正在排版…（约 2~3 秒）</p>
             </div>
-            <iframe v-else-if="pdfUrl" class="re-pdf" :src="pdfUrl" title="简历预览" />
+            <PdfPages v-else-if="pdfUrl && narrow" :url="pdfUrl" />
+            <iframe v-else-if="pdfUrl" class="re-pdf" :src="pdfUrl + '#zoom=page-width'" title="简历预览" />
             <p v-else-if="pdfError" class="re-error">{{ pdfError }}</p>
             <p v-else class="muted">点「刷新预览」生成 PDF 预览</p>
           </div>
@@ -768,8 +732,8 @@ onMounted(async () => {
                    两个转圈一起转（外面罩整个弹窗、里面罩预览栏）看着像卡死了，
                    外面那个已经说明"在加载"，里面就等它让位 -->
               <n-spin :show="previewLoading && !historyLoading">
-                <HtmlPreview v-if="narrow && historyHtml" :html="historyHtml" :file="file" title="历史版本预览" />
-                <iframe v-else-if="previewUrl" class="re-history-pdf" :src="previewUrl" title="历史版本预览" />
+                <PdfPages v-if="narrow && previewUrl" :url="previewUrl" />
+                <iframe v-else-if="previewUrl" class="re-history-pdf" :src="previewUrl + '#zoom=page-fit'" title="历史版本预览" />
                 <p v-else-if="!previewLoading" class="muted si-history-hint">左侧选一个版本看它当时长什么样。</p>
               </n-spin>
             </div>

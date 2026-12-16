@@ -52,6 +52,76 @@ test("书面测评全部章节要求归属，并拒绝缺少归属的新题", as
   });
 });
 
+test("真实面试问法覆盖后续普通题和基于回答的追问", async () => {
+  const settings = { full: false, autoArchive: false, level: "senior", project: "mixed", adaptive: true, autoNext: false } as const;
+  const session: SessionWithFocus = { ...makeSession({ mode: "jd", settings }), askedQuestions: ["上一场的问题？"] };
+  await withStubbedChat(QUESTION_REPLY, async (agent, body) => {
+    await agent.generateQuestion({ session });
+    assert.match(body().messages[0].content, /每一道题（包括换话题后的问题和面试官的追问）/);
+    assert.match(body().messages[0].content, /评分要点只写进标准答案/);
+    assert.doesNotMatch(body().messages[0].content, /候选人定位是应届生或初级工程师/);
+  });
+  await withStubbedChat({ followup: false }, async (agent, body) => {
+    const hr: SessionWithFocus = { ...session, mode: "hr", adaptiveContext: {
+      question: "你们怎么一起分工？", answer: "我负责接口，按需求分给两位同事。", depth: 1,
+    } };
+    assert.equal(await agent.generateQuestion({ session: hr }), null);
+    assert.match(body().messages[1].content, /按需求分给两位同事/);
+    assert.match(body().messages[0].content, /已经达到当前等级/);
+  });
+});
+
+test("编码专项按难度选 Hot 100，完整编码模拟下一题轮到 SQL", async () => {
+  const settings = { full: false, level: "junior", autoArchive: false, project: "mixed", adaptive: false, autoNext: false, codingDifficulty: "easy", codingType: "algorithm" } as const;
+  const session = makeSession({ mode: "coding", settings });
+  const response = { title: "搜索插入位置？", prompt: "给定有序数组，查找插入位置。", standardAnswer: "二分" };
+  await withStubbedChat(response, async (agent, body) => {
+    const question = await agent.generateQuestion({ session });
+    assert.match(question.prompt, /Hot 100 #35/);
+    assert.match(question.prompt, /leetcode\.com\/problems\/search-insert-position\//);
+    assert.match(body().messages[0].content, /easy/);
+  });
+  await withStubbedChat(response, async (agent, body) => {
+    const full: SessionWithFocus = { ...session, settings: { ...settings, full: true }, codingIndex: 1 };
+    const question = await agent.generateQuestion({ session: full });
+    assert.equal(question.topic, "SQL");
+    assert.match(body().messages[0].content, /sql/);
+  });
+});
+
+test("专项综合提纲覆盖技能与项目，出题按本轮技能考点使用知识题口径", async () => {
+  const session = makeSession({ mode: "jd", resumeFocus: "mixed", resumeExcerpt: "专业技能：Java。项目经历：任务系统。" });
+  await withStubbedChat({ focuses: [] }, async (agent, body) => {
+    await agent.outlineResume({ session });
+    assert.match(body().messages[0].content, /熟悉的基础题热身/);
+    assert.doesNotMatch(body().messages[0].content, /18 条/);
+  });
+  await withStubbedChat(QUESTION_REPLY, async (agent, body) => {
+    const focused: SessionWithFocus = { ...session, nextFocus: {
+      label: "Java 集合", phase: "basics", index: 1, total: 2,
+    } };
+    await agent.generateQuestion({ session: focused });
+    assert.match(body().messages[0].content, /专项综合练习/);
+    assert.match(body().messages[0].content, /标准答案讲清这个知识点本身/);
+    assert.doesNotMatch(body().messages[0].content, /本次只考察候选人简历/);
+  });
+});
+
+test("完整技术模拟跨知识分类出题，归档目录不限制面试范围", async () => {
+  const session = makeSession({ mode: "interview", series: "完整模拟", chapterPath: "", settings: {
+    full: true, level: "junior", autoArchive: false, project: "mixed", adaptive: true, autoNext: false,
+  } });
+  await withStubbedChat({ ...QUESTION_REPLY, series: "框架", topic: "spring" }, async (agent, body) => {
+    const question = await agent.generateQuestion({ session });
+    assert.equal(question.series, "框架");
+    const prompt = body().messages[0].content;
+    assert.match(prompt, /独立完整模拟/);
+    assert.match(prompt, /Java：集合、多线程/);
+    assert.match(prompt, /框架：spring/);
+    assert.doesNotMatch(prompt, /围绕「完整模拟」这个方向/);
+  });
+});
+
 test("判重与章节匹配要留足输出预算（64 会被推理型模型整个花在思考上，正文为空）", async () => {
   await withStubbedChat({ kind: "new" }, async (agent, body) => {
     await agent.judgeDuplicate({ title: "题？", candidates: [{ id: "q1", title: "题？" }] });
@@ -333,6 +403,19 @@ test("二次优化追问回应：带上原回应与修改要求", async () => {
   });
 });
 
+test("二次优化点评：只改评语，不生成新分数", async () => {
+  await withStubbedChat({ comment: "重点答对了，补充边界即可。" }, async (agent) => {
+    const content = await agent.optimizeEvaluation({
+      question: "HashMap 为什么线程不安全？", rawAnswer: "会有并发问题", comment: "回答较笼统", score: 65, instruction: "更简短",
+    });
+    const prompt = JSON.stringify(lastBody().messages);
+    assert.match(prompt, /65/);
+    assert.match(prompt, /会有并发问题/);
+    assert.match(prompt, /更简短/);
+    assert.equal(content, "重点答对了，补充边界即可。");
+  });
+});
+
 test("岗位定制的提纲按 基础八股 → 项目经历 → 看法 三段拆", async () => {
   await withStubbedChat({ focuses: [] }, async (agent) => {
     await agent.outlineResume({
@@ -513,5 +596,17 @@ test("项目经历题允许基础业务与表字段细节，不编造标准答�
     assert.match(system, /关键字段/);
     assert.match(system, /允许介绍项目基本信息/);
     assert.match(system, /未知的真实表名/);
+  });
+});
+
+test("没有值得深挖的回答时，模型可以退出智能追问", async () => {
+  const session: SessionWithFocus = {
+    ...makeSession({ mode: "jd", resumeFocus: "mixed", jdPath: "" }),
+    adaptiveContext: { question: "ArrayList 的特点？", answer: "有序，能按下标读取。", depth: 1, phase: "basics" },
+  };
+  await withStubbedChat({ followup: false }, async (agent, body) => {
+    assert.equal(await agent.generateQuestion({ session }), null);
+    assert.match(body().messages[0].content, /"followup":false/);
+    assert.match(body().messages[1].content, /有序，能按下标读取/);
   });
 });

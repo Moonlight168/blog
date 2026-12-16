@@ -2,10 +2,54 @@ import { serveRoutes } from "../helpers/api-fixture.ts";
 import { DatabaseSync } from "../helpers/memory-database.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { config } from "../../server/infra/config/index.ts";
 import { API } from "../../shared/routes.ts";
 import type { Session } from "../../shared/types.ts";
 
 const { default: routes } = await import("../../server/api/interviews.ts");
+
+test("点评优化先预览再应用，只改评语并同步消息，原分数不变", async (t) => {
+  const { agent } = await import("../../server/context.ts");
+  const originalOptimize = agent.optimizeEvaluation;
+  agent.optimizeEvaluation = async () => "优点明确，下一次补充边界。";
+  t.after(() => { agent.optimizeEvaluation = originalOptimize; });
+  const attempt = { id: 7, title: "幂等怎么实现？", rawAnswer: "用唯一键", standardAnswer: "参考答案",
+    evaluation: JSON.stringify({ score: 72, comment: "回答基本正确" }) };
+  const messages = [
+    { id: 11, role: "assistant", kind: "question", content: "幂等怎么实现？", payload: null },
+    { id: 12, role: "user", kind: "text", content: "用唯一键", payload: null },
+    { id: 13, role: "assistant", kind: "evaluation", content: "回答基本正确", payload: attempt.evaluation },
+    { id: 14, role: "assistant", kind: "answer", content: "参考答案", payload: null },
+  ];
+  const writes: string[] = [];
+  DatabaseSync.statement = (sql) => {
+    if (sql.startsWith("SELECT * FROM sessions")) return { get: () => ({ id: "optimize-test", status: "completed", paper_questions: "[]" }) };
+    if (sql.includes("FROM messages") && sql.startsWith("SELECT")) return { all: () => messages };
+    if (sql.includes("FROM attempts") && sql.startsWith("SELECT")) return { all: () => [attempt] };
+    if (sql.startsWith("UPDATE attempts SET evaluation")) return { run: (value) => { attempt.evaluation = String(value); writes.push("attempt"); } };
+    if (sql.startsWith("UPDATE messages SET content=?,payload=?")) return { run: (content, payload, id) => {
+      assert.equal(id, 13); messages[2].content = String(content); messages[2].payload = String(payload); writes.push("message");
+    } };
+    throw new Error(`未预期的查询：${sql}`);
+  };
+  const base = await serveRoutes(t, routes);
+  const endpoint = base + API.interviewOptimize("optimize-test");
+  const post = (body: Record<string, unknown>) => fetch(endpoint, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const preview = await post({ attemptId: 7, target: "evaluation", instruction: "更简洁" });
+  assert.equal(preview.status, 200);
+  assert.deepEqual(await preview.json(), { content: "优点明确，下一次补充边界。", original: "回答基本正确" });
+  assert.deepEqual(writes, [], "预览不能提前写库");
+  const stale = await post({ attemptId: 7, target: "evaluation", apply: true, original: "过期内容", content: "改动" });
+  assert.equal(stale.status, 409);
+  const applied = await post({ attemptId: 7, target: "evaluation", apply: true, original: "回答基本正确", content: "优点明确，下一次补充边界。" });
+  assert.equal(applied.status, 200);
+  assert.deepEqual(writes, ["attempt", "message"]);
+  assert.deepEqual(JSON.parse(attempt.evaluation), { score: 72, comment: "优点明确，下一次补充边界。" });
+  assert.equal(messages[2].content, "优点明确，下一次补充边界。");
+});
 
 test("HTTP 暂停后继续恢复 active，并扣除暂停时间", async (t) => {
   let row: Record<string, unknown> = {
@@ -36,7 +80,7 @@ test("HTTP 暂停后继续恢复 active，并扣除暂停时间", async (t) => {
   assert.ok(Number(resumeBody.session.pausedMs) >= 5_000);
 });
 
-test("未入库作答只保留目标章节，不生成虚假的知识库链接", async (t) => {
+test("作答报告保留标准答案，不向题库查询关联", async (t) => {
   DatabaseSync.statement = (sql) => {
     if (sql.startsWith("SELECT * FROM sessions")) return { get: () => ({ id: "report-test", status: "completed" }) };
     if (sql.includes("FROM attempts")) return { all: () => [{
@@ -44,7 +88,7 @@ test("未入库作答只保留目标章节，不生成虚假的知识库链接",
       rawAnswer: "我的回答", evaluation: JSON.stringify({ score: 60, comment: "继续练习" }),
       standardAnswer: "**锚点**：`状态定边界`",
     }] };
-    if (sql.includes("FROM questions")) return { get: () => undefined };
+    if (sql.includes("FROM questions")) throw new Error("报告不应查询题库关联");
     if (sql.includes("FROM messages")) return { all: () => [] };
     throw new Error(`未预期的查询：${sql}`);
   };
@@ -56,37 +100,36 @@ test("未入库作答只保留目标章节，不生成虚假的知识库链接",
     archivedCount: number;
   };
   assert.equal(report.attempts[0].sourcePath, "Java/状态机.md");
-  assert.equal(report.attempts[0].knowledgeUrl, null);
+  assert.equal(report.attempts[0].knowledgeUrl, undefined);
   assert.equal(report.attempts[0].standardAnswer, "**锚点**：`状态定边界`", "历史详情要能拿到标准答案");
-  assert.equal(report.archivedCount, 0);
+  assert.equal(report.archivedCount, undefined);
 });
 
-test("直接查看答案的题不归档：不查题库、不计题数、不计入已归档", async (t) => {
+test("仅看参考答案计入出题数，不计入已答和均分", async (t) => {
   DatabaseSync.statement = (sql) => {
     if (sql.startsWith("SELECT * FROM sessions")) return { get: () => ({ id: "reveal-test", status: "completed" }) };
     if (sql.includes("FROM attempts")) return { all: () => [{
-      id: 1, questionTitle: "什么是状态机？", questionId: "", sourcePath: "",
-      rawAnswer: "", evaluation: JSON.stringify({ score: null, comment: "直接查看答案，本题不计入评分", revealed: true }),
-      standardAnswer: "**锚点**：`状态定边界`", createdAt: "2026-01-01T00:00:03.000Z", revealed: 1,
+      id: 1, questionTitle: "什么是状态机？", rawAnswer: "",
+      evaluation: JSON.stringify({ score: null, comment: "仅看参考答案" }),
+      standardAnswer: "**锚点**：`状态定边界`", revealed: 1,
     }] };
-    // 查看答案的题不应再拿题库信息，走到这里说明还在按已归档处理
-    if (sql.includes("FROM questions")) throw new Error("查看答案的题不该查题库");
-    if (sql.includes("FROM messages")) return { all: () => [] };
+    if (sql.includes("FROM messages")) return { all: () => [
+      { role: "assistant", kind: "question", content: "什么是状态机？" },
+      { role: "assistant", kind: "answer", content: "用状态约束操作" },
+      { role: "assistant", kind: "question", content: "如何校验操作？" },
+    ] };
     throw new Error(`未预期的查询：${sql}`);
   };
   const base = await serveRoutes(t, routes);
   const response = await fetch(base + API.interviewReport("reveal-test"));
   assert.equal(response.status, 200);
-  const report = await response.json() as {
-    attempts: Array<{ knowledgeUrl: string | null; historyUrl: string | null; revealed: boolean }>;
-    questionCount: number; archivedCount: number; averageScore: number | null;
-  };
-  assert.equal(report.attempts[0].revealed, true);
-  assert.equal(report.attempts[0].knowledgeUrl, null);
-  assert.equal(report.attempts[0].historyUrl, null);
-  assert.equal(report.questionCount, 0);
-  assert.equal(report.archivedCount, 0);
+  const report = await response.json() as Record<string, unknown>;
+  assert.equal(report.questionCount, 2);
+  assert.equal(report.answeredCount, 0);
+  assert.equal(report.viewedCount, 1);
+  assert.equal(report.unansweredCount, 1);
   assert.equal(report.averageScore, null);
+  assert.equal(report.archivedCount, undefined);
 });
 
 test("追问挂在对应的题目下，但不计入评分与归档", async (t) => {
@@ -183,4 +226,63 @@ test("面试结束后不能再点下一题，接口直接拒绝", async (t) => {
   });
   assert.equal(response.status, 409);
   assert.match(await response.text(), /已结束/);
+});
+
+test("完整模拟仅在结束后公开评分和答案，暂停也不会泄露", async (t) => {
+  let status = "active";
+  DatabaseSync.statement = (sql) => {
+    if (sql.startsWith("SELECT * FROM sessions")) return { get: () => ({
+      id: "full-test", status, started_at: new Date().toISOString(),
+      settings: JSON.stringify({ full: true }), current_question: JSON.stringify({ title: "题目？", standardAnswer: "隐藏答案" }),
+      paper_questions: JSON.stringify([{ title: "未来题", standardAnswer: "未来答案" }]),
+    }) };
+    if (sql.startsWith("INSERT INTO sessions")) return { run: (...args) => { status = String(args[6]); } };
+    if (sql.includes("FROM messages")) return { all: () => [
+      { kind: "question", content: "题目？" }, { kind: "answer", content: "隐藏答案" },
+      { kind: "evaluation", content: "隐藏点评" },
+    ] };
+    throw new Error(`未预期的查询：${sql}`);
+  };
+  const base = await serveRoutes(t, routes);
+  for (const [path, method] of [[API.interview("full-test"), "GET"], [API.interviewPause("full-test"), "POST"]]) {
+    const response = await fetch(base + path, { method });
+    assert.equal(response.status, 200);
+    const result = await response.text();
+    assert.match(result, /题目？/);
+    assert.doesNotMatch(result, /隐藏答案|隐藏点评|未来答案/);
+  }
+  const report = await fetch(base + API.interviewReport("full-test"));
+  assert.equal(report.status, 409);
+  status = "completed";
+  const result = await (await fetch(base + API.interview("full-test"))).text();
+  assert.match(result, /隐藏答案/);
+});
+
+test("完整技术模拟可直接开始，忽略上次的练习范围与项目侧重", async (t) => {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), "full-interview-"));
+  const oldDir = config.resumeDir;
+  t.after(() => { config.resumeDir = oldDir; fs.rmSync(folder, { recursive: true, force: true }); });
+  config.resumeDir = folder;
+  const resumePath = path.join(folder, "resume.txt");
+  fs.writeFileSync(resumePath, "张三，软件开发实习经历");
+  DatabaseSync.statement = (sql) => {
+    if (sql.startsWith("INSERT INTO sessions") || sql.startsWith("INSERT INTO messages")) return { run: () => {} };
+    if (sql.includes("FROM messages")) return { all: () => [] };
+    throw new Error(`未预期的查询：${sql}`);
+  };
+  const base = await serveRoutes(t, routes);
+  const response = await fetch(base + API.interviews, {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      resumePath, mode: "jd", series: "旧选择", chapterPath: "旧选择/旧章节.md",
+      resumeFocus: "project", settings: { full: true, project: "facts" },
+    }),
+  });
+  const result = await response.json() as { session: Session };
+  assert.equal(response.status, 201, JSON.stringify(result));
+  assert.equal(result.session.mode, "interview");
+  assert.equal(result.session.series, "完整模拟");
+  assert.equal(result.session.chapterPath, "");
+  assert.equal(result.session.settings?.project, "mixed");
+  assert.match(result.session.currentQuestion?.title ?? "", /自我介绍/);
 });

@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import { computed, h, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { NAlert, NButton, NCard, NEmpty, NInput, NModal, NSelect, NSpin, NSwitch, NTag, useMessage } from "naive-ui";
+import { NButton, NRadioButton, NRadioGroup, NCard, NEmpty, NInput, NModal, NSelect, NSpin, NSwitch, NTag, useMessage } from "naive-ui";
 import { api, apiStream } from "../api";
 import { renderMarkdown } from "../lib/markdown";
 import { SILENT_PEAK_THRESHOLD, findSystemDefaultInput, peakAmplitude, stripDefaultPrefix } from "../lib/audio";
 import type { Chapter, Message, ResumeFocus, Session, TopicSeries } from "../../shared/types.ts";
 import { API } from "../../shared/routes.ts";
-import { questionLimitOf } from "../../shared/questions.ts";
 import { useSpeechSynthesis } from "../composables/useSpeechSynthesis";
+import { jobLabel } from "../lib/format";
 import { EVENT } from "../../shared/events.ts";
 import ChatJumps from "../components/ChatJumps.vue";
 import OptimizeText from "../components/OptimizeText.vue";
@@ -31,15 +31,15 @@ const jobs = ref<{ name: string; path: string }[]>([]);
 const resumeGroup = ref("");
 const jdPath = ref("");
 // 目标岗位只在「岗位定制」模式下用得上，其它模式一律为空
-const jdOptions = computed(() => jobs.value.map((job) => ({ label: job.name, value: job.path })));
+const jdOptions = computed(() => jobs.value.filter((job) => jobLabel(job.path) !== "简历深挖").map((job) => ({ label: job.name, value: job.path })));
 /** 岗位定制下简历侧的聚焦方向：技能或项目，默认技能 */
 const resumeFocus = ref<ResumeFocus>("skill");
 const RESUME_FOCUS_OPTIONS = [
-  { label: "技能", value: "skill" },
-  { label: "项目", value: "project" },
+  { label: "综合 · 技能与项目", value: "mixed" },
+  { label: "专业技能", value: "skill" },
+  { label: "项目经历", value: "project" },
 ];
 const topics = ref<TopicSeries[]>([]);
-const embeddingEnabled = ref(false);
 const asrAvailable = ref(false);
 /** 语音识别引擎：browser = 浏览器内置（边说边出字）；model = 硅基流动转写（松手后出字） */
 const voiceEngine = ref<"browser" | "model">("browser");
@@ -47,54 +47,47 @@ const resumePath = ref("");
 const series = ref("");
 const chapterPath = ref("");
 const mode = ref("interview");
-const durationMinutes = ref(30);
-/** 0 表示不限时；题数按时长折算，直接写在选项上，选时长时就知道本场大概几题 */
-const DURATION_OPTIONS = [
-  { label: "不限时", value: 0 },
-  ...[15, 30, 45].map((minutes) => ({ label: `${minutes} 分钟`, value: minutes })),
-].map((option) => ({ label: `${option.label}（${questionLimitOf(option.value)} 题）`, value: option.value }));
+const full = ref(false);
+const codingType = ref<"algorithm" | "sql">("algorithm");
+const codingDifficulty = ref<"easy" | "medium" | "hard">("easy");
+const sessionRound = computed(() => messages.value.reduce((round, message) => Math.max(round, questionMeta(message)?.focus?.round ?? 1), 1));
+const level = ref("junior");
+const project = ref("mixed");
+const adaptive = ref(true);
+const autoNext = ref(false);
+const LEVEL_OPTIONS = [
+  { label: "入门 · 实习生", value: "intern" }, { label: "初级", value: "junior" },
+  { label: "中级", value: "mid" }, { label: "高级", value: "senior" },
+];
+const PROJECT_OPTIONS = [
+  { label: "综合", value: "mixed" }, { label: "真实性验证", value: "facts" },
+  { label: "技术深挖", value: "technical" },
+];
+const settings = computed(() => ({ full: full.value, autoArchive: false, codingType: codingType.value, codingDifficulty: codingDifficulty.value, level: level.value,
+  project: showProjectFocus.value ? project.value : "mixed", adaptive: adaptive.value, autoNext: autoNext.value }));
 const session = ref<Session | null>(null);
 const messages = ref<Message[]>([]);
 const draft = ref("");
 const chat = ref<HTMLElement>();
 const now = ref(Date.now());
 let timer: number | undefined;
-let lastExpirySync = 0;
 
 const chapters = computed<Chapter[]>(() => topics.value.find((item) => item.name === series.value)?.chapters ?? []);
-/** 岗位定制模式：按目标岗位 + 简历出题，不需要（也不校验）知识分类与章节 */
-const jdMode = computed(() => mode.value === "jd");
-/**
- * 方向下拉能否选：简历深挖才起作用 —— 没选目标岗位，或选的就是「简历深挖」那一项。
- * 选了具体 JD 时按 JD 出题，方向不生效。
- */
-const focusDisabled = computed(() =>
-  locked.value
-  || !jdMode.value
-  || (jdPath.value !== "" && !jdPath.value.includes("简历深挖")),
-);
-const hrMode = computed(() => mode.value === "hr");
-/** 岗位定制和人事面试都不用手选分类章节：前者由模型按题目内容定，后者固定归到软素质文档 */
-const autoTarget = computed(() => jdMode.value || hrMode.value);
-/** 人事面试固定归到这一章；直接把真实取值摆出来，比留个空框写提示更直白 */
-const HR_TARGET = { series: "基础知识", chapterPath: "基础知识/协作交流.md" };
-// 岗位定制是「模型来定」，无从显示，留空 + 提示；人事面试是确定的，显示真值
-const seriesShown = computed(() => (hrMode.value ? HR_TARGET.series : jdMode.value ? null : series.value));
-/**
- * 「全部」在下拉里的哨兵值。不能直接用空串：naive-ui 把空值当成「没选」，
- * 只会显示 placeholder（而且这里 placeholder 也是空的），结果就是下拉框一片空白。
- */
+const MODE_OPTIONS = [
+  { label: "技术面试", value: "interview" }, { label: "编码面试", value: "coding" },
+  { label: "书面测评", value: "written" }, { label: "人事面试", value: "hr" },
+];
+const practiceModeOptions = [...MODE_OPTIONS, { label: "简历问答", value: "jd" }];
+const selectedMode = computed(() => full.value && mode.value === "jd" ? "interview" : mode.value);
+const jdMode = computed(() => selectedMode.value === "jd");
+const selectedJob = computed(() => jobLabel(jdPath.value) === "简历深挖" ? "" : jdPath.value);
+const showResumeFocus = computed(() => !full.value && jdMode.value && !selectedJob.value);
+const showProjectFocus = computed(() => showResumeFocus.value && resumeFocus.value === "project");
+const showKnowledgeScope = computed(() => !full.value && !jdMode.value && !["hr", "coding"].includes(selectedMode.value));
 const ALL_CHAPTERS = "__all__";
-const chapterShown = computed(() => (hrMode.value ? HR_TARGET.chapterPath : jdMode.value ? null : (chapterPath.value || ALL_CHAPTERS)));
-/** 章节下拉要按「显示出来的分类」取，否则人事面试下列表里根本没有 协作交流 这一项 */
-const shownChapters = computed<Chapter[]>(() => topics.value.find((item) => item.name === seriesShown.value)?.chapters ?? []);
-/**
- * 章节下拉的第一项是「全部」：不指定具体章节，让模型在本分类里挑最贴切的一章出题，
- * 归档也按它自报的章节走。留空值就是它——后端把空章节当成「开放章节」处理。
- */
 const chapterOptions = computed(() => [
   { label: "全部", value: ALL_CHAPTERS },
-  ...shownChapters.value.map((chapter) => ({ label: chapter.name, value: chapter.path })),
+  ...chapters.value.map((chapter) => ({ label: chapter.name, value: chapter.path })),
 ]);
 
 /**
@@ -105,6 +98,7 @@ const chapterOptions = computed(() => [
 const sessionTitle = computed(() => {
   const current = session.value;
   if (!current) return "等待开始";
+  if (current.settings?.full) return current.jdPath ? `完整模拟 · ${jobLabel(current.jdPath)}` : "完整模拟";
   const chapter = current.chapterPath ? (current.chapterPath.split("/").at(-1)?.replace(".md", "") ?? "") : "";
   if (chapter) return `${current.series} · ${chapter}`;
   return current.mode === "jd" ? current.series : `${current.series} · 全部`;
@@ -130,7 +124,7 @@ function syncResumeSelection(preferred?: string) {
 /** 上次选好的简历 / 章节 / 形式 / JD，避免每次打开配置面板都重选一遍。 */
 interface SetupPrefs {
   resumeGroup?: string; resumePath?: string; series?: string;
-  chapterPath?: string; mode?: string; durationMinutes?: number; jdPath?: string; resumeFocus?: ResumeFocus;
+  chapterPath?: string; mode?: string; settings?: Partial<typeof settings.value>; jdPath?: string; resumeFocus?: ResumeFocus;
   autoSpeak?: boolean; speakRate?: number; voiceEngine?: string;
 }
 const PREFS_KEY = "interview-setup";
@@ -141,7 +135,7 @@ function loadPrefs(): SetupPrefs {
 function savePrefs() {
   const prefs: SetupPrefs = {
     resumeGroup: resumeGroup.value, resumePath: resumePath.value, series: series.value,
-    chapterPath: chapterPath.value, mode: mode.value, durationMinutes: durationMinutes.value,
+    chapterPath: chapterPath.value, mode: mode.value, settings: settings.value,
     jdPath: jdPath.value, resumeFocus: resumeFocus.value, autoSpeak: autoSpeak.value, speakRate: speakRate.value, voiceEngine: voiceEngine.value,
   };
   localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
@@ -154,26 +148,20 @@ const finished = computed(() => !!session.value && !active.value && !paused.valu
 const locked = computed(() => active.value || paused.value);
 const statusText = computed(() => (active.value ? "进行中" : paused.value ? "已暂停" : "已结束"));
 const statusType = computed(() => (active.value ? "success" : paused.value ? "warning" : "default"));
-const secondsLeft = computed(() => {
-  const s = session.value;
-  if (!s) return 0;
-  // 不限时给 Infinity：既不会触发超时收尾，倒计时文案也单独显示
-  if (!(s.durationMinutes > 0)) return Number.POSITIVE_INFINITY;
-  // 与 server/modules/interview/timer.ts 同一套规则：扣除累计暂停与「当前这次」暂停。
-  // 暂停期间 now 被减掉，结果恒定，倒计时自然冻住。
-  const elapsed = now.value - new Date(s.startedAt).getTime() - (s.pausedMs ?? 0)
-    - (s.pausedAt ? now.value - new Date(s.pausedAt).getTime() : 0);
-  return Math.max(0, Math.floor((s.durationMinutes * 60_000 - elapsed) / 1000));
+const timerText = computed(() => {
+  const current = session.value;
+  if (!current) return "00:00";
+  const stop = current.endedAt ?? current.pausedAt;
+  const elapsed = (stop ? Date.parse(stop) : now.value) - Date.parse(current.startedAt) - (current.pausedMs ?? 0);
+  const seconds = Math.max(0, Math.floor(elapsed / 1000));
+  return [Math.floor(seconds / 60), seconds % 60].map((value) => String(value).padStart(2, "0")).join(":");
 });
-const timerText = computed(() => (Number.isFinite(secondsLeft.value)
-  ? `${String(Math.floor(secondsLeft.value / 60)).padStart(2, "0")}:${String(secondsLeft.value % 60).padStart(2, "0")}`
-  : "不限时"));
 
 async function loadBootstrap() {
   loading.value = true;
   try {
     const data = await api<{ resumeDir: string; resumes: typeof resumes.value; jobs: typeof jobs.value; topics: TopicSeries[]; embeddingEnabled: boolean; asrEnabled?: boolean; pathPickerEnabled?: boolean }>(API.settings);
-    resumeDir.value = data.resumeDir; resumes.value = data.resumes; jobs.value = data.jobs ?? []; topics.value = data.topics; embeddingEnabled.value = data.embeddingEnabled;
+    resumeDir.value = data.resumeDir; resumes.value = data.resumes; jobs.value = data.jobs ?? []; topics.value = data.topics;
     pathPickerEnabled.value = data.pathPickerEnabled !== false;
     asrAvailable.value = Boolean(data.asrEnabled);
 
@@ -182,15 +170,23 @@ async function loadBootstrap() {
     resumeGroup.value = resumeGroups.value.includes(prefs.resumeGroup ?? "") ? (prefs.resumeGroup ?? "") : (resumeGroups.value[0] ?? "");
     syncResumeSelection(prefs.resumePath || undefined);
     jdPath.value = jobs.value.some((job) => job.path === prefs.jdPath) ? (prefs.jdPath ?? "") : "";
-    // 简历聚焦方向只认技能/项目，老配置没有就回落到技能
-    resumeFocus.value = prefs.resumeFocus === "project" ? "project" : "skill";
+    // 老配置没有练习内容时仍回落到技能
+    resumeFocus.value = prefs.resumeFocus === "project" || prefs.resumeFocus === "mixed" ? prefs.resumeFocus : "skill";
     if (prefs.mode) mode.value = prefs.mode;
     // 分类/章节始终恢复到上次的值（岗位定制模式下只是不显示，切回来就能接着用）
     series.value = topics.value.some((item) => item.name === prefs.series) ? (prefs.series ?? "") : (topics.value[0]?.name ?? "");
     // 恢复上次选的章节；空串是合法的「全部」，所以恢复不到具体章节时就落回它
     chapterPath.value = chapters.value.some((item) => item.path === prefs.chapterPath) ? (prefs.chapterPath ?? "") : "";
     // 0（不限时）也是合法值，不能用真值判断
-    if (typeof prefs.durationMinutes === "number") durationMinutes.value = prefs.durationMinutes;
+    if (prefs.settings) {
+      full.value = prefs.settings.full ?? false;
+      codingType.value = prefs.settings.codingType ?? "algorithm";
+      codingDifficulty.value = prefs.settings.codingDifficulty ?? "easy";
+      level.value = prefs.settings.level ?? "junior";
+      project.value = prefs.settings.project ?? "mixed";
+      adaptive.value = prefs.settings.adaptive ?? true;
+      autoNext.value = prefs.settings.autoNext ?? false;
+    }
     if (prefs.autoSpeak !== undefined) autoSpeak.value = prefs.autoSpeak;
     if (prefs.speakRate) speakRate.value = prefs.speakRate;
     // 语音识别引擎：存过就尊重用户选择，否则「配了转写服务就用它」（识别质量明显好于内置）
@@ -374,6 +370,9 @@ function onSpaceUp(event: KeyboardEvent) {
  */
 const recording = ref(false);
 const transcribing = ref(false);
+/** 仅在本次转写未成功时保留在浏览器内存，供原音频重试；不上传到历史。 */
+const pendingVoiceAudio = ref<Blob | null>(null);
+const voiceError = ref("");
 let mediaRecorder: MediaRecorder | null = null;
 let mediaStream: MediaStream | null = null;
 let recordedChunks: Blob[] = [];
@@ -382,15 +381,6 @@ let recordedChunks: Blob[] = [];
 const voiceReady = computed(() => (voiceEngine.value === "model" ? asrAvailable.value : Boolean(speechCtor.value)));
 
 /** 手机没有空格键：长按按钮说话、松开结束，和长按空格共用同一套流程 */
-function onVoicePress(event: PointerEvent) {
-  if (!voiceReady.value || !session.value || paused.value) return;
-  try { (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId); } catch { /* 不支持指针捕获时忽略 */ }
-  startCapture();
-}
-function onVoiceRelease() {
-  if (mediaRecorder || voiceActive) stopCapture();
-}
-
 /**
  * 手机端微信式语音：长按输入框说话、松开结束；没按够时长就当轻点，聚焦输入框打字。
  * 桌面端这一层被 CSS 隐藏，仍走「长按空格 / 按住按钮」。
@@ -438,12 +428,6 @@ const voiceEngineOptions = computed(() => [
   { label: "浏览器内置（实时出字）", value: "browser" },
   { label: asrAvailable.value ? "硅基流动（更准）" : "硅基流动（未配置）", value: "model", disabled: !asrAvailable.value },
 ]);
-const voiceHint = computed(() => {
-  if (transcribing.value) return "正在转写…";
-  if (!listening.value) return "";
-  return voiceEngine.value === "model" ? "正在录音…松开结束" : "正在听…松开结束";
-});
-
 /** 选项名在窄面板里会被省略号截断，悬浮时用 title 显示全称（label 仍是字符串，搜索不受影响） */
 function renderSelectLabel(option: { label?: string }) {
   return h("span", { title: option.label ?? "" }, option.label ?? "");
@@ -515,6 +499,7 @@ async function startRecording() {
   try {
     mediaStream = await openMicrophone();
     if (!mediaStream) return;
+    if (captureCancelled) { mediaStream.getTracks().forEach((track) => track.stop()); mediaStream = null; return; }
   } catch (error) {
     toast.error(`打不开麦克风：${(error as Error).message}`);
     return;
@@ -550,6 +535,7 @@ async function closeRecorder(): Promise<Blob | null> {
 
 async function stopRecording() {
   const blob = await closeRecorder();
+  if (captureCancelled) return;
   if (!blob?.size) { toast.warning("没录到音频内容"); return; }
   await transcribeBlob(blob);
 }
@@ -560,28 +546,47 @@ function cancelRecording() {
   void closeRecorder();
 }
 
+function discardPendingVoice() {
+  pendingVoiceAudio.value = null;
+  voiceError.value = "";
+}
+
 async function transcribeBlob(blob: Blob) {
+  if (transcribing.value) return;
+  pendingVoiceAudio.value = blob;
+  voiceError.value = "";
   transcribing.value = true;
   try {
     const { wav, seconds, peak } = await toWav(blob);
+    if (captureCancelled) return;
     // 「太短」按解码后的真实时长算：压缩字节数不可靠（说两个字也可能不到 2KB）。
     // 0.4s 以下才算误触，短语音正常送去转写，别替用户判断「说没说话」。
-    if (seconds < 0.4) { toast.warning("录音太短，没录上内容"); return; }
+    if (seconds < 0.4) { toast.warning("录音太短，没录上内容"); discardPendingVoice(); return; }
     // 有足够时长但振幅接近 0：录到的是静音，再发上去也只会得到空文字，直接指出设备问题
     if (peak < SILENT_PEAK_THRESHOLD) {
       toast.warning(`没录到声音（当前麦克风：${currentMicrophone.value || "系统默认"}），请检查输入设备`);
+      discardPendingVoice();
       return;
     }
     // duration 是服务端回传的音频时长（秒）：时长正常却 text 空 → 模型没认出来
     const data = await api<{ text: string; duration?: number }>(API.speechTranscribe, { method: "POST", headers: { "Content-Type": "audio/wav" }, body: wav });
-    if (data.text && !captureCancelled) draft.value += data.text;
-    else if (!data.text) toast.warning("没听清，靠近麦克风再说一遍");
-  } catch (error) { toast.error((error as Error).message); }
+    if (captureCancelled) return;
+    if (data.text) { draft.value += data.text; discardPendingVoice(); }
+    else voiceError.value = "没有识别出文字，可以重试或重新录音";
+  } catch (error) {
+    if (!captureCancelled) voiceError.value = (error as Error).message;
+  }
   finally { transcribing.value = false; }
+}
+
+function retryTranscription() {
+  if (pendingVoiceAudio.value && !transcribing.value) void transcribeBlob(pendingVoiceAudio.value);
 }
 
 /** 两条引擎共用的入口：长按开始 */
 function startCapture() {
+  if (transcribing.value) return;
+  if (pendingVoiceAudio.value) { toast.warning("请先重试转写，或丢弃录音后重新说"); return; }
   stopSpeak();
   captureCancelled = false;
   if (voiceEngine.value === "model") void startRecording();
@@ -601,7 +606,9 @@ function stopCapture() {
 /** 取消本次语音：内置识别撤销已写入的文字，模型引擎丢弃录音 */
 function cancelCapture() {
   captureCancelled = true;
+  discardPendingVoice();
   if (mediaRecorder) { cancelRecording(); return; }
+  if (!voiceActive && !listening.value) return;
   stopVoice();
   draft.value = voiceDraftSnapshot;
 }
@@ -621,11 +628,34 @@ const {
  * 题目消息上带的「本轮考点」（出题时随 payload 存下来）。
  * 老记录没有这个字段，返回空串、不渲染，不影响回看历史。
  */
+const FRAMEWORK_HELP: Record<string, { name: string; hint: string }> = {
+  conclusion: { name: "结论先行", hint: "先正面回答，再补关键依据或一个例子。" },
+  tradeoff: { name: "问题 → 方案 → 取舍", hint: "先交代约束，再说做法和选择理由。" },
+  story: { name: "讲经历（STAR）", hint: "说清背景、任务、自己的行动和结果。" },
+};
+function questionMeta(message: Message) {
+  return message.kind === "question"
+    ? message.payload as { focus?: { label?: string; index?: number; round?: number }; category?: string; phase?: string; followup?: boolean; framework?: string } | null
+    : null;
+}
+function frameworkFor(message: Message) {
+  return FRAMEWORK_HELP[questionMeta(message)?.framework ?? ""];
+}
+const expandedFramework = ref<number | null>(null);
+function toggleFramework(index: number) {
+  expandedFramework.value = expandedFramework.value === index ? null : index;
+}
+function isNewRound(message: Message) {
+  const focus = questionMeta(message)?.focus;
+  return !session.value?.settings?.full && (focus?.round ?? 1) > 1 && focus?.index === 1;
+}
 function focusText(message: Message) {
-  const focus = (message.payload as { focus?: { label?: string; index?: number; total?: number; round?: number } } | null)?.focus;
-  if (!focus?.label) return "";
-  const round = focus.round && focus.round > 1 ? ` · 第 ${focus.round} 轮` : "";
-  return `考点 ${focus.index}/${focus.total}${round} · ${focus.label}`;
+  const meta = questionMeta(message);
+  if (!meta) return "";
+  const phaseLabel = meta.phase === "basics" ? "基础热身" : meta.phase === "project" ? "项目经历"
+    : meta.phase === "view" ? "开放讨论" : "";
+  const stage = meta.followup ? "智能追问" : phaseLabel;
+  return [stage, meta.category || meta.focus?.label].filter(Boolean).join(" · ");
 }
 
 /** 预览选中简历转换后的 Markdown——即模型实际会看到的内容。 */
@@ -714,8 +744,23 @@ async function restore() {
     // 恢复的历史消息不算「新消息」，把水位抬到最新一条，避免一刷新就自动念旧题
     spokenThrough.value = messages.value.at(-1)?.id ?? 0;
     // 面板跟着进行中的会话走，否则显示的是上次的选择、和当前面试对不上
-    if (data.session.series) series.value = data.session.series;
-    if (data.session.chapterPath) chapterPath.value = data.session.chapterPath;
+    full.value = data.session.settings?.full ?? false;
+    mode.value = data.session.mode;
+    jdPath.value = data.session.jdPath ?? "";
+    resumeFocus.value = data.session.resumeFocus ?? "skill";
+    if (showKnowledgeScope.value) {
+      series.value = data.session.series;
+      chapterPath.value = data.session.chapterPath;
+    }
+    if (data.session.settings) {
+      const restored = data.session.settings;
+      level.value = restored.level;
+      project.value = restored.project;
+      adaptive.value = restored.adaptive;
+      autoNext.value = restored.autoNext;
+      codingType.value = restored.codingType ?? "algorithm";
+      codingDifficulty.value = restored.codingDifficulty ?? "easy";
+    }
     const group = resumeGroups.value.find((name) => resumes.value.some((item) => item.dir === name && item.path === data.session.resumePath));
     if (group) { resumeGroup.value = group; syncResumeSelection(data.session.resumePath); }
     // 刷新/重新进入会话时直接落到最后一条消息
@@ -723,15 +768,6 @@ async function restore() {
   } catch { localStorage.removeItem("interview-session"); }
 }
 
-async function syncExpiredSession() {
-  if (!session.value || Date.now() - lastExpirySync < 5_000) return;
-  lastExpirySync = Date.now();
-  try {
-    const data = await api<{ session: Session; messages: Message[] }>(API.interview(session.value.id));
-    session.value = data.session; messages.value = data.messages;
-    if (!["active", "paused"].includes(data.session.status)) localStorage.removeItem("interview-session");
-  } catch { /* 下一次轮询重试 */ }
-}
 
 /**
  * 请求失败后以服务端记录为准刷新一次。
@@ -754,10 +790,10 @@ async function start() {
   if (!resumePath.value) return toast.warning("请先选择简历");
   // 岗位定制与人事面试都不用手选章节，这两项空着也能开
   // 章节可以留空（= 全部），这时不需要拦
-  if (!autoTarget.value && !series.value) return toast.warning("请先选好知识分类");
+  if (showKnowledgeScope.value && !series.value) return toast.warning("请先选好知识分类");
   sending.value = true;
   try {
-    const data = await api<{ session: Session; messages: Message[] }>(API.interviews, { method: "POST", body: JSON.stringify({ resumePath: resumePath.value, series: series.value, chapterPath: chapterPath.value, mode: mode.value, durationMinutes: durationMinutes.value, jdPath: jdPath.value, resumeFocus: resumeFocus.value }) });
+    const data = await api<{ session: Session; messages: Message[] }>(API.interviews, { method: "POST", body: JSON.stringify({ resumePath: resumePath.value, series: showKnowledgeScope.value ? series.value : "", chapterPath: showKnowledgeScope.value ? chapterPath.value : "", mode: selectedMode.value, settings: settings.value, jdPath: full.value || jdMode.value ? selectedJob.value : "", resumeFocus: showResumeFocus.value ? resumeFocus.value : undefined }) });
     session.value = data.session; messages.value = data.messages;
     localStorage.setItem("interview-session", data.session.id);
     // 新开一场：水位归零，第一条提问才会自动朗读
@@ -830,7 +866,7 @@ async function submit(body: Record<string, unknown>, restoreDraft?: () => void) 
       method: "POST", body: JSON.stringify({ ...body, stream: true }), signal: activeRequest.value?.signal,
     }, (event) => {
       if (event.type === EVENT.stage) {
-        aiStage.value = event.stage === "archiving" ? "正在保存本次回答…" : "AI 正在处理…";
+        aiStage.value = "AI 正在处理…";
       }
       if (event.type === EVENT.tool) {
         // 工具名来自 pi：read / bash 是查资料，edit / write 是整理想法
@@ -894,10 +930,13 @@ async function send(value = draft.value) {
   draft.value = "";
   pendingAction.value = "send";
   try {
+    const before = session.value?.completedCount ?? 0;
     await submit({ content }, () => {
       // 等待期间可能已经输入下一条消息，取消或失败时不能覆盖它。
       if (!draft.value) draft.value = previous;
     });
+    if (active.value && session.value?.settings?.autoNext && session.value.mode !== "written"
+      && (session.value.completedCount ?? 0) > before) await act("next");
   } finally {
     pendingAction.value = "";
   }
@@ -907,7 +946,7 @@ async function send(value = draft.value) {
 async function act(action: "next" | "end" | "reveal") {
   // 切题时先收掉还在跑的语音：否则迟到的识别/转写结果会写进下一题的输入框，
   // 看起来像一串杂音，还会把输入框撑高
-  if (holdingVoice.value || mediaRecorder || voiceActive || transcribing.value) cancelCapture();
+  if (holdingVoice.value || mediaRecorder || voiceActive || transcribing.value || pendingVoiceAudio.value) cancelCapture();
   holdingVoice.value = false;
   holdCancelArmed.value = false;
   if (action === "next") draft.value = "";
@@ -943,7 +982,7 @@ async function endAndSave() {
   if (await act("end")) endConfirmOpen.value = false;
 }
 
-/** 不保存结束：直接丢弃本场会话记录，不生成总评；答题时已归档进知识库的题目不受影响。 */
+/** 不保存结束：直接丢弃本场会话记录，不生成总评； */
 async function endAndDiscard() {
   if (!session.value || discarding.value) return;
   discarding.value = true;
@@ -962,7 +1001,7 @@ function replaceMessageContent(messageId: number | undefined, content: string) {
   if (!messageId) return;
   messages.value = messages.value.map((item) => (item.id === messageId ? { ...item, content } : item));
 }
-function newInterview() { session.value = null; messages.value = []; localStorage.removeItem("interview-session"); }
+function newInterview() { cancelCapture(); session.value = null; messages.value = []; localStorage.removeItem("interview-session"); }
 
 // 切换模式时**不动** series/chapterPath/jdPath 的真实值，只让选择框显示成空
 //（见下面模板的 :value），这样来回切换能保留各自上次的选择。
@@ -975,7 +1014,8 @@ function pickSeries(value: string) {
 function pickChapter(value: string) { chapterPath.value = value === ALL_CHAPTERS ? "" : value; }
 
 // 任何一项改动都自动记住，下次打开直接恢复
-watch([resumeGroup, resumePath, series, chapterPath, mode, durationMinutes, jdPath, resumeFocus, autoSpeak, speakRate, voiceEngine], savePrefs);
+watch([resumeGroup, resumePath, series, chapterPath, mode, settings, jdPath, resumeFocus, autoSpeak, speakRate, voiceEngine], savePrefs);
+watch(voiceEngine, () => { if (pendingVoiceAudio.value) cancelCapture(); });
 
 onMounted(async () => {
   // 必须先拿到简历/章节列表，restore() 才能把面板对齐到会话的真实选择
@@ -983,10 +1023,9 @@ onMounted(async () => {
   await restore();
   timer = window.setInterval(() => {
     now.value = Date.now();
-    if (active.value && secondsLeft.value === 0) void syncExpiredSession();
   }, 1000);
 });
-onBeforeUnmount(() => { window.clearInterval(timer); activeRequest.value?.abort(); releaseSpace(); stopSpeak(); if (holdVoiceTimer) window.clearTimeout(holdVoiceTimer); });
+onBeforeUnmount(() => { window.clearInterval(timer); activeRequest.value?.abort(); cancelCapture(); releaseSpace(); stopSpeak(); if (holdVoiceTimer) window.clearTimeout(holdVoiceTimer); });
 </script>
 
 <template>
@@ -994,83 +1033,123 @@ onBeforeUnmount(() => { window.clearInterval(timer); activeRequest.value?.abort(
     <aside class="config-panel">
       <div class="eyebrow">INTERVIEW SETUP</div>
       <h1>配置本次面试</h1>
-      <p class="muted">选择简历和知识章节，面试官会围绕真实经历逐题深挖。</p>
       <n-spin :show="loading">
         <div class="form-stack">
-          <label>简历根目录</label>
-          <div class="inline inline-3"><n-input v-model:value="resumeDir" :disabled="locked" :placeholder="pathPickerEnabled ? '简历所在目录的绝对路径' : '简历所在目录的绝对路径（服务器上请直接填写）'" /><n-button v-if="pathPickerEnabled" :disabled="locked" @click="pickResumeDir">浏览</n-button><n-button :disabled="locked" :loading="savingDir" @click="saveResumeDir">应用</n-button></div>
-          <label>人员目录</label>
-          <n-select v-model:value="resumeGroup" :disabled="locked" :render-label="renderSelectLabel" :options="resumeGroups.map(g => ({ label: g, value: g }))" @update:value="syncResumeSelection" />
-          <label>已有简历</label>
+          <n-radio-group :value="full ? 'full' : 'practice'" :disabled="locked" class="interview-kind"
+            aria-label="进行方式" @update:value="(value: string) => { full = value === 'full'; }">
+            <n-radio-button value="practice">专项练习</n-radio-button>
+            <n-radio-button value="full">完整模拟</n-radio-button>
+          </n-radio-group>
+          <template v-if="resumeGroups.length > 1">
+            <label>人员</label>
+            <n-select v-model:value="resumeGroup" :disabled="locked" :render-label="renderSelectLabel"
+              :options="resumeGroups.map(g => ({ label: g, value: g }))" @update:value="syncResumeSelection" />
+          </template>
+          <label>简历</label>
           <div class="inline">
             <n-select v-model:value="resumePath" :disabled="locked" filterable :render-label="renderSelectLabel" :consistent-menu-width="false" :options="visibleResumeOptions" />
             <n-button :disabled="!resumePath" :loading="previewLoading" @click="openPreview">预览</n-button>
           </div>
-          <div class="two-cols">
+          <div class="two-cols interview-fields">
             <div>
-              <label>目标岗位</label>
-              <n-select :value="jdMode ? (jdPath || null) : null" :disabled="locked || !jdMode" :clearable="jdMode" :placeholder="jdMode ? '不选则按简历深挖' : '仅岗位定制需要'"
-                :render-label="renderSelectLabel" :consistent-menu-width="false" :options="jdOptions" @update:value="(value: string | null) => { jdPath = value ?? ''; }" />
+              <label>面试形式</label>
+              <n-select :value="selectedMode" :disabled="locked" :options="full ? MODE_OPTIONS : practiceModeOptions" @update:value="(value: string) => { mode = value; }" />
             </div>
-            <div>
-              <label>方向</label>
-              <n-select v-model:value="resumeFocus" :disabled="focusDisabled" :options="RESUME_FOCUS_OPTIONS" />
-            </div>
+            <div><label>岗位等级</label><n-select v-model:value="level" :disabled="locked" :options="LEVEL_OPTIONS" /></div>
           </div>
-          <div class="two-cols">
+          <template v-if="full || jdMode">
+            <label>目标岗位（可选）</label>
+            <n-select :value="selectedJob || null" :disabled="locked" clearable filterable :placeholder="full ? '按简历综合出题' : '不选则按简历出题'"
+              :render-label="renderSelectLabel" :consistent-menu-width="false" :options="jdOptions" @update:value="(value: string | null) => { jdPath = value ?? ''; }" />
+          </template>
+          <div v-if="selectedMode === 'coding' && !full" class="two-cols interview-fields">
+            <div><label>练习内容</label><n-select v-model:value="codingType" :disabled="locked" :options="[{label:'算法 · Hot 100',value:'algorithm'},{label:'SQL',value:'sql'}]" /></div>
+            <div><label>题目难度</label><n-select v-model:value="codingDifficulty" :disabled="locked" :options="[{label:'简单',value:'easy'},{label:'中等',value:'medium'},{label:'困难',value:'hard'}]" /></div>
+          </div>
+          <template v-if="showResumeFocus">
+            <label>练习内容</label>
+            <n-select v-model:value="resumeFocus" :disabled="locked" :options="RESUME_FOCUS_OPTIONS" />
+          </template>
+          <div v-if="showKnowledgeScope" class="two-cols interview-fields">
             <div>
               <label>知识分类</label>
-              <n-select :value="seriesShown" :disabled="locked || autoTarget" :placeholder="jdMode ? '岗位定制不需要选' : ''" :render-label="renderSelectLabel" :options="topics.map(s => ({ label: s.name, value: s.name }))" @update:value="pickSeries" />
+              <n-select :value="series" :disabled="locked" :render-label="renderSelectLabel" :options="topics.map(s => ({ label: s.name, value: s.name }))" @update:value="pickSeries" />
             </div>
             <div>
-              <label>章节（面试主题）</label>
-              <n-select :value="chapterShown" :disabled="locked || autoTarget" :placeholder="jdMode ? '岗位定制不需要选' : ''" filterable :render-label="renderSelectLabel" :options="chapterOptions" @update:value="pickChapter" />
+              <label>章节</label>
+              <n-select :value="chapterPath || ALL_CHAPTERS" :disabled="locked" filterable :render-label="renderSelectLabel" :options="chapterOptions" @update:value="pickChapter" />
             </div>
           </div>
-          <div class="two-cols">
-            <div><label>面试形式</label><n-select v-model:value="mode" :disabled="locked" :options="[{label:'技术面试',value:'interview'},{label:'编码面试',value:'coding'},{label:'书面测评',value:'written'},{label:'岗位定制',value:'jd'},{label:'人事面试',value:'hr'}]" /></div>
-            <div><label>时长</label><n-select v-model:value="durationMinutes" :disabled="locked" :render-label="renderSelectLabel" :options="DURATION_OPTIONS" /></div>
-          </div>
-          <div class="switch-row">
-            <label>语音识别</label>
-            <n-select v-model:value="voiceEngine" size="small" style="width: 180px" :render-label="renderSelectLabel" :options="voiceEngineOptions" />
-          </div>
-          <div class="switch-row">
-            <label>AI 回复自动朗读</label>
-            <div class="switch-row-right">
-              <n-select v-model:value="speakRate" size="small" style="width: 84px" :render-label="renderSelectLabel" :options="SPEAK_RATE_OPTIONS" />
-              <n-switch v-model:value="autoSpeak" />
-            </div>
-          </div>
-          <n-alert :show-icon="false" type="info">查重：精确匹配 + 关键词匹配 <span v-if="embeddingEnabled">+ 向量检索</span><span v-else>（未配置向量模型）</span></n-alert>
           <n-button v-if="!session" type="primary" size="large" :loading="sending" block @click="start">开始面试</n-button>
           <n-button v-else-if="finished" size="large" block @click="newInterview">开始新面试</n-button>
+          <details class="interview-more">
+            <summary>更多设置</summary>
+            <div class="form-stack">
+              <template v-if="showProjectFocus">
+                <label>项目题侧重</label>
+                <n-select v-model:value="project" :disabled="locked" :options="PROJECT_OPTIONS" />
+              </template>
+              <div v-if="selectedMode !== 'written'" class="switch-row"><label>智能连续追问</label><n-switch v-model:value="adaptive" :disabled="locked" /></div>
+              <div v-if="selectedMode !== 'written'" class="switch-row"><label>自动进入下一题</label><n-switch v-model:value="autoNext" :disabled="locked" /></div>
+              <div class="switch-row">
+                <label>语音识别</label>
+                <n-select v-model:value="voiceEngine" size="small" style="width: 180px" :render-label="renderSelectLabel" :options="voiceEngineOptions" />
+              </div>
+              <div class="switch-row">
+                <label>AI 回复自动朗读</label>
+                <div class="switch-row-right">
+                  <n-select v-model:value="speakRate" size="small" style="width: 84px" :render-label="renderSelectLabel" :options="SPEAK_RATE_OPTIONS" />
+                  <n-switch v-model:value="autoSpeak" />
+                </div>
+              </div>
+              <label>简历根目录</label>
+              <div class="inline inline-3">
+                <n-input v-model:value="resumeDir" :disabled="locked" placeholder="简历所在目录的绝对路径" />
+                <n-button v-if="pathPickerEnabled" :disabled="locked" @click="pickResumeDir">浏览</n-button>
+                <n-button :disabled="locked" :loading="savingDir" @click="saveResumeDir">应用</n-button>
+              </div>
+            </div>
+          </details>
         </div>
       </n-spin>
     </aside>
 
     <section class="chat-panel">
       <div class="chat-head">
-        <div><div class="eyebrow">LIVE SESSION</div><h2>{{ sessionTitle }}</h2></div>
+        <div><div class="eyebrow">LIVE SESSION</div><h2>{{ sessionTitle }}</h2><small v-if="session && !session.settings?.full">专项练习 · 第 {{ sessionRound }} 轮</small></div>
         <div class="session-meta">
           <n-button size="tiny" quaternary :loading="introLoading" @click="openIntro()">自我介绍</n-button>
-          <n-tag v-if="session" :type="statusType">{{ statusText }}</n-tag><span v-if="session && !finished" class="timer" :class="{ paused }">{{ timerText }}</span>
+          <n-tag v-if="session" :type="statusType">{{ statusText }}</n-tag><span v-if="session" title="已用时间" class="timer" :class="{ paused }">{{ timerText }}</span>
         </div>
       </div>
       <div class="messages-shell">
         <div ref="chat" class="messages">
         <div v-if="!messages.length" class="welcome">
           <div class="welcome-orb">问</div><h2>准备好，把理解说出来</h2>
-          <p>每条回答都会立刻得到点评和标准答案。有疑问可以直接追问，答完点「下一题」。</p>
+          <p v-if="full">每场按简历和所选面试形式独立出题，结束后统一查看点评和答案。</p>
+          <p v-else>答完可查看点评和标准答案，再点「下一题」继续。</p>
         </div>
-        <article v-for="message in messages" :key="message.id" class="message" :class="[message.role, message.kind]">
+        <article v-for="(message, index) in messages" :key="message.id ?? -index - 1" class="message" :class="[message.role, message.kind]">
           <div class="avatar">{{ message.role === 'user' ? '我' : 'AI' }}</div>
           <div class="bubble">
             <span v-if="message.kind === 'evaluation'" class="message-label">本题点评</span>
             <span v-else-if="message.kind === 'answer'" class="message-label">标准答案</span>
             <span v-else-if="message.kind === 'notice'" class="message-label">提示</span>
             <!-- 题目上的本轮考点（老记录没有 payload，focusText 返回空串就不渲染） -->
-            <span v-if="focusText(message)" class="message-label focus-label">{{ focusText(message) }}</span>
+            <div v-if="message.kind === 'question'" class="question-labels">
+              <span v-if="isNewRound(message)" class="message-label">进入第 {{ questionMeta(message)?.focus?.round }} 轮</span>
+              <span v-if="focusText(message)" class="message-label focus-label">{{ focusText(message) }}</span>
+              <button v-if="frameworkFor(message)" type="button" class="question-framework-toggle"
+                :aria-expanded="expandedFramework === (message.id ?? -index - 1)"
+                :aria-controls="'framework-' + (message.id ?? -index - 1)"
+                @click="toggleFramework(message.id ?? -index - 1)">
+                答题框架<span class="framework-chevron" aria-hidden="true" />
+              </button>
+              <p v-if="frameworkFor(message)" v-show="expandedFramework === (message.id ?? -index - 1)"
+                :id="'framework-' + (message.id ?? -index - 1)" class="question-framework-hint">
+                <strong>{{ frameworkFor(message)?.name }}</strong> · {{ frameworkFor(message)?.hint }}
+              </p>
+            </div>
             <span v-else-if="message.kind === 'summary'" class="message-label">本场总评</span>
             <!-- eslint-disable-next-line vue/no-v-html -- markdown-it 以 html:false 渲染，已转义原始 HTML -->
             <!-- 模型输出按 markdown 渲染；用户自己打的内容保持原文，免得被当成语法 -->
@@ -1087,11 +1166,12 @@ onBeforeUnmount(() => { window.clearInterval(timer); activeRequest.value?.abort(
               <svg v-else-if="!speakingPaused" class="speak-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>
               <svg v-else class="speak-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
             </button>
-            <!-- 标准答案与追问回应可以按自己的要求二次优化 -->
+            <!-- 标准答案、点评与追问回应可预览后优化 -->
             <OptimizeText
-              v-if="message.id && !message.pending && (message.kind === 'answer' || (message.role === 'assistant' && message.kind === 'followup'))"
+              v-if="message.id && !message.pending && (message.kind === 'answer' || message.kind === 'evaluation' || (message.role === 'assistant' && message.kind === 'followup'))"
               :session-id="session?.id ?? ''"
               :message-id="message.id"
+              :kind="message.kind === 'answer' ? 'answer' : message.kind === 'evaluation' ? 'evaluation' : 'followup'"
               @optimized="(content) => replaceMessageContent(message.id, content)"
             />
           </div>
@@ -1110,22 +1190,19 @@ onBeforeUnmount(() => { window.clearInterval(timer); activeRequest.value?.abort(
             <span v-else-if="transcribing">转写中…</span>
           </div>
         </div>
+        <div v-if="pendingVoiceAudio && voiceEngine === 'model'" class="voice-retry" role="status" aria-live="polite">
+          <span class="voice-retry-text">{{ transcribing ? '正在转成文字…' : voiceError || '录音已就绪' }}</span>
+          <div class="voice-retry-actions">
+            <n-button size="small" type="primary" :disabled="transcribing" :loading="transcribing" @click="retryTranscription">{{ transcribing ? '转写中' : '重试转文字' }}</n-button>
+            <n-button size="small" :disabled="transcribing" @click="discardPendingVoice">丢弃录音</n-button>
+          </div>
+        </div>
         <div class="composer-foot">
-          <span class="foot-tip-desktop">Enter 发送 · Shift + Enter 换行 · 长按空格或按住按钮语音输入</span>
+          <span class="foot-tip-desktop">Enter 发送 · Shift + Enter 换行 · 长按空格语音输入</span>
           <div class="composer-actions">
-            <button
-              class="voice-btn"
-              :class="{ active: Boolean(voiceHint) }"
-              :disabled="!voiceReady || !session || paused"
-              :title="voiceReady ? '按住说话，松开结束' : '语音识别未配置'"
-              @pointerdown.prevent="onVoicePress"
-              @pointerup.prevent="onVoiceRelease"
-              @pointercancel="onVoiceRelease"
-              @contextmenu.prevent
-            >{{ voiceHint ? "松开结束" : "按住说话" }}</button>
             <n-button :class="{ 'btn-loading': pausing }" :disabled="!session || finished || sending" :loading="pausing" @click="togglePause">{{ paused ? '继续' : '暂停' }}</n-button>
             <n-button :disabled="!active || sending || pausing" @click="endConfirmOpen = true">结束</n-button>
-            <n-button :class="{ 'btn-loading': pendingAction === 'reveal' }" :disabled="!active || sending || pausing || !session?.currentQuestion || Boolean(session.currentQuestion?.revealed)" :loading="pendingAction === 'reveal'" @click="act('reveal')">查看答案</n-button>
+            <n-button v-if="!session?.settings?.full" :class="{ 'btn-loading': pendingAction === 'reveal' }" :disabled="!active || sending || pausing || !session?.currentQuestion || Boolean(session.currentQuestion?.revealed)" :loading="pendingAction === 'reveal'" @click="act('reveal')">查看答案</n-button>
             <n-button :class="{ 'btn-loading': pendingAction === 'next' }" :disabled="!active || sending || pausing" :loading="pendingAction === 'next'" @click="act('next')">下一题</n-button>
             <n-button v-if="activeRequest" type="warning" :disabled="activeRequest.signal.aborted" @click="stopGenerating">停止生成</n-button>
             <n-button v-else type="primary" :class="{ 'btn-loading': pendingAction === 'send' }" :disabled="!session || paused || !draft.trim() || pausing" :loading="pendingAction === 'send'" @click="send()">发送</n-button>
@@ -1163,8 +1240,10 @@ onBeforeUnmount(() => { window.clearInterval(timer); activeRequest.value?.abort(
     <n-modal v-model:show="endConfirmOpen" preset="dialog" title="结束本次面试？"
       :mask-closable="!sending && !discarding" :closable="!sending && !discarding">
       <div class="end-confirm-body">
+        <p>已用 {{ timerText }} · 已回答 {{ session?.completedCount ?? 0 }} 题</p>
+
         <p><strong>保存</strong>后可以在「面试历史」里回看本场的题目、点评与总评。</p>
-        <p><strong>不保存</strong>会直接丢弃本场会话记录，也不生成总评；答题过程中已归档进知识库的题目不受影响。</p>
+        <p><strong>不保存</strong>会直接丢弃本场会话记录，也不生成总评。</p>
       </div>
       <template #action>
         <n-button :disabled="sending || discarding" @click="endConfirmOpen = false">取消</n-button>

@@ -11,7 +11,7 @@ export interface Chapter {
 }
 
 /** 岗位定制下简历侧的聚焦方向：技能或项目 */
-export type ResumeFocus = "skill" | "project";
+export type ResumeFocus = "skill" | "project" | "mixed";
 
 export interface TopicSeries {
   name: string;
@@ -53,6 +53,7 @@ export interface Session {
   chapterPath: string;
   mode: string;
   durationMinutes: number;
+  settings?: InterviewSettings;
   status: string;
   startedAt: string;
   endedAt?: string | null;
@@ -125,6 +126,7 @@ export interface SessionRow {
   chapter_path: string;
   mode: string;
   duration_minutes: number;
+  settings?: string;
   status: string;
   started_at: string;
   ended_at: string | null;
@@ -184,7 +186,20 @@ export interface QuestionRow {
  */
 export type SessionWithFocus = Session & {
   askedQuestions?: string[];
+  codingIndex?: number;
+  adaptiveContext?: { question: string; answer: string; depth: number; phase?: Focus["phase"] };
   nextFocus?: Focus;
   nextFocuses?: Focus[];
   resumeSnippet?: string;
 };
+
+export interface InterviewSettings {
+  full: boolean;
+  autoArchive: boolean;
+  level: "intern" | "junior" | "mid" | "senior";
+  project: "facts" | "technical" | "mixed";
+  adaptive: boolean;
+  autoNext: boolean;
+  codingType?: "algorithm" | "sql";
+  codingDifficulty?: "easy" | "medium" | "hard";
+}

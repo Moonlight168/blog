@@ -1,6 +1,5 @@
 import type { Route } from "./router.ts";
 
-import archive from "./archive.ts";
 import documents from "./documents.ts";
 import interviews from "./interviews.ts";
 import questions from "./questions.ts";
@@ -15,6 +14,5 @@ export const routes: Route[] = [
   ...speech,
   ...documents,
   ...interviews,
-  ...archive,
   ...questions,
 ];

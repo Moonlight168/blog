@@ -29,7 +29,8 @@ export async function api<T>(url: string, options?: RequestInit): Promise<T> {
   try {
     payload = JSON.parse(text) as { error?: string };
   } catch {
-    throw new Error(`后端返回了非 JSON 内容（HTTP ${response.status}）：${text.slice(0, 120)}`);
+    if (response.status >= 500) throw new Error(`服务暂时不可用（HTTP ${response.status}），请稍后重试`);
+    throw new Error(`服务响应格式异常（HTTP ${response.status}），请稍后重试`);
   }
 
   if (!response.ok) throw new Error(payload.error || `请求失败（${response.status}）`);

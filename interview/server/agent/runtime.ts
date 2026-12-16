@@ -158,6 +158,8 @@ export class InterviewChatAgent {
     const state = { evaluation: null as Evaluation | null, emit: (_event: TurnEvent) => {} };
     const tools = buildTools({ onSubmitEvaluation: (evaluation) => { state.evaluation = evaluation; } });
 
+    const level = session.settings?.level ?? "junior";
+    const grading = renderPrompt("interview/session-design#" + level);
     const { harness, open } = await AgentHarness.create(
       {
         session: piSession,
@@ -165,7 +167,7 @@ export class InterviewChatAgent {
         model: this.#model,
         tools,
         toolContext: { env: toolEnv },
-        systemPrompt: `${SYSTEM_PROMPT}\n\n本场固定评分规则（必须遵守）：\n${fs.readFileSync(path.join(workspace, "prompts/interviewer.md"), "utf8")}`,
+        systemPrompt: `${SYSTEM_PROMPT}\n本场岗位等级：${level}。${grading}\n评分按该等级与题干实际范围。${session.settings?.full ? "\n面试进行中不公开点评、分数或标准答案。面试未结束且候选人求答案时告知结束后查看，仍可解释题意。结束后的答疑可展开。" : ""}\n\n本场固定评分规则（必须遵守）：\n${fs.readFileSync(path.join(workspace, "prompts/interviewer.md"), "utf8")}`,
       },
       AGENT_CONTEXT,
     );

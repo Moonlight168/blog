@@ -1,8 +1,31 @@
 import { execFile } from "node:child_process";
+import { randomUUID, createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+
+// 仅本机保存到目录时需要回取原件。手机与远程用户直接下载浏览器中的 Blob。
+const previews = new Map<string, { file: string; digest: string; bytes: Buffer }>();
+const digest = (html: string) => createHash("sha256").update(html).digest("hex");
+
+export function rememberPreview(file: string, html: string, bytes: Buffer): string {
+  const id = randomUUID();
+  if (previews.size >= 4) previews.delete(previews.keys().next().value!);
+  previews.set(id, { file, digest: digest(html), bytes });
+  setTimeout(() => previews.delete(id), 30 * 60_000).unref();
+  return id;
+}
+
+export function previewBytes(id: string, file: string, html: string): Buffer | undefined {
+  const item = previews.get(id);
+  return item && item.file === file && item.digest === digest(html) ? item.bytes : undefined;
+}
+
+export function savePreview(out: string, bytes: Buffer) {
+  fs.mkdirSync(path.dirname(out), { recursive: true });
+  fs.writeFileSync(out, bytes);
+}
 
 /**
  * 用本机浏览器无头模式把 HTML 打成 PDF。

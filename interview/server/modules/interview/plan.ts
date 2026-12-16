@@ -9,7 +9,7 @@
 
 import { createHash } from "node:crypto";
 import type { Db } from "../../db/index.ts";
-import type { Focus, Session } from "../../../shared/types.ts";
+import type { Focus, Session, SessionWithFocus } from "../../../shared/types.ts";
 
 const MAX_FOCUS = 18;
 
@@ -17,7 +17,7 @@ const MAX_FOCUS = 18;
  * 考点计划的版本。改过提纲口径就 +1：计划按「简历 + JD」缓存，不换版本的话
  * 老用户会一直用旧计划（比如当初只拆了项目题的版本），新口径永远不生效。
  */
-const PLAN_VERSION = 2;
+const PLAN_VERSION = 3;
 
 /**
  * 计划只用到这两个依赖的各一个方法，所以按**结构**收窄，而不是要求整个 QuestionIndex / InterviewAgent。
@@ -32,23 +32,25 @@ export interface ResumeOutliner {
 
 /** 计划的键：路径或内容变化都是另一条进度线，避免同路径文件更新后继续使用旧考点。 */
 export function planKey(session: Session): string {
+  if (session.settings?.full) return "full:" + session.id + ":" + session.settings.level + ":" + session.settings.project;
   const version = createHash("sha256")
-    .update(`${session.resumeExcerpt ?? ""}\0${session.jdExcerpt ?? ""}\0${session.skillSnapshot ?? ""}`)
+    .update(`${session.resumeExcerpt ?? ""}\0${session.jdExcerpt ?? ""}\0${session.skillSnapshot ?? ""}\0${session.settings?.level ?? ""}\0${session.settings?.project ?? ""}`)
     .digest("hex").slice(0, 12);
   if (session.mode !== "jd") {
     return `chapter|${session.resumePath}|${session.chapterPath}|${version}`;
   }
-  // 岗位定制：技能与项目是两个互不相同的考点池，各自推进进度；
+  // 岗位定制：不同练习内容各自推进考点进度；
   // 简历深挖（jdPath 为空）也要和具体岗位区分开，否则复用别人岗位的考点。
-  const focus = session.resumeFocus === "project" ? "project" : "skill";
-  return `jd|${session.resumePath}|${session.jdPath ?? ""}|${focus}|v${PLAN_VERSION}|${version}`;
+  const focus = session.resumeFocus ?? "skill";
+  const versionTag = focus === "mixed" && !session.jdPath ? "v4" : `v${PLAN_VERSION}`;
+  return `jd|${session.resumePath}|${session.jdPath ?? ""}|${focus}|${versionTag}|${version}`;
 }
 
 /** 考点所属阶段：模型偶尔把 phase 写成中文，按关键词兜一下，缺省按项目题处理 */
 function focusPhase(phase: unknown, section: string): Focus["phase"] {
   const value = String(phase ?? "").trim();
   if (value === "basics" || value === "project" || value === "view") return value;
-  if (/基础|八股|原理/u.test(section)) return "basics";
+  if (/基础|八股|原理|专业技能/u.test(section)) return "basics";
   if (/看法|观点|趋势|开放/u.test(section)) return "view";
   return "project";
 }
@@ -68,7 +70,7 @@ export function chapterFocuses(questionIndex: ChapterTitles, chapterPath: string
 export async function resumeFocuses(agent: ResumeOutliner, session: Session): Promise<Focus[]> {
   const result = await agent.outlineResume({ session });
   const focuses = (result as { focuses?: Array<Partial<Focus>> } | null)?.focuses;
-  return (Array.isArray(focuses) ? focuses : [])
+  const valid = (Array.isArray(focuses) ? focuses : [])
     .map((item) => ({
       label: String(item?.label ?? "").trim(),
       section: String(item?.section ?? "").trim(),
@@ -76,8 +78,16 @@ export async function resumeFocuses(agent: ResumeOutliner, session: Session): Pr
       intent: String(item?.intent ?? "").trim(),
       phase: focusPhase(item?.phase, String(item?.section ?? "")),
     }))
-    .filter((item) => item.label)
-    .slice(0, MAX_FOCUS);
+    .filter((item) => item.label);
+  if (session.resumeFocus !== "mixed" || session.jdPath || session.settings?.full) return valid.slice(0, MAX_FOCUS);
+  const basics = valid.filter((item) => item.phase === "basics");
+  const experiences = new Map<string, Focus[]>();
+  for (const item of valid.filter((focus) => focus.phase === "project")) {
+    const group = item.anchor || item.section;
+    if (!experiences.has(group)) experiences.set(group, []);
+    experiences.get(group)!.push(item);
+  }
+  return [...basics, ...[...experiences.values()].flat(), ...valid.filter((item) => item.phase === "view")];
 }
 
 /**
@@ -95,7 +105,7 @@ export async function ensurePlan({ db, agent, questionIndex, session, chapterNam
   }
   let focuses: Focus[] = [];
   try {
-    focuses = session.mode === "jd"
+    focuses = session.mode === "jd" || (session.settings?.full && session.mode === "interview")
       ? await resumeFocuses(agent, session)
       : chapterFocuses(questionIndex, session.chapterPath, chapterName);
   } catch (error) {
@@ -170,4 +180,20 @@ export function resumeSlice(markdown: string, focus: Focus): string {
     if (hit) return hit;
   }
   return "";
+}
+
+export function questionPayload(session: SessionWithFocus) {
+  const question = session.currentQuestion;
+  const focus = session.nextFocus ?? session.nextFocuses?.[session.paperIndex ?? 0];
+  const depth = Number(question?.followupDepth ?? 0);
+  const chapter = String(question?.topic ?? session.chapterPath.split("/").at(-1) ?? "").replace(/\.md$/i, "");
+  const series = String(question?.series ?? (session.chapterPath ? session.series : ""));
+  return {
+    ...focusPayload(focus),
+    category: chapter ? [series, chapter].filter(Boolean).join(" / ") : "",
+    phase: question?.phase ?? focus?.phase,
+    followup: depth > 0,
+    framework: session.mode === "hr" ? "story" : /为什么|取舍|权衡|选型/.test(question?.title ?? "")
+      ? "tradeoff" : focus?.phase === "project" && /经历|排查|遇到/.test(question?.title ?? "") ? "story" : "conclusion",
+  };
 }

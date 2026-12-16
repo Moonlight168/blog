@@ -169,12 +169,13 @@ function jumpTo(id: string) {
 }
 
 const JUMP_ITEMS = [
-  { id: "tips-aid", label: "01 救场" },
-  { id: "tips-framework", label: "02 选框架" },
-  { id: "tips-thinking", label: "03 开口" },
-  { id: "tips-speaking", label: "04 展开" },
-  { id: "tips-sample", label: "05 对照" },
-  { id: "tips-practice", label: "06 练习" },
+  { id: "tips-project", label: "项目题" },
+  { id: "tips-aid", label: "现场救场" },
+  { id: "tips-framework", label: "选框架" },
+  { id: "tips-thinking", label: "开口" },
+  { id: "tips-speaking", label: "展开" },
+  { id: "tips-sample", label: "对照" },
+  { id: "tips-practice", label: "练习" },
 ];
 </script>
 
@@ -193,6 +194,20 @@ const JUMP_ITEMS = [
         {{ item.label }}
       </button>
     </nav>
+
+    <section id="tips-project" class="tips-section">
+      <h2>把项目说到可核实的细节</h2>
+      <p class="tips-lead">挑一个亲手做过的模块。先说明它给谁用，再讲自己负责的一段流程。</p>
+      <article class="tips-card">
+        <h3>用三道问题练一轮</h3>
+        <ol class="tips-list">
+          <li>这个模块解决了什么问题？用一句话交代使用对象和场景。</li>
+          <li>你实际用过哪张表？说出一两个关键字段以及它们何时读写。</li>
+          <li>你怎么验证功能正确？举一个跑过的测试、联调或排错例子。</li>
+        </ol>
+        <p class="tips-quote">记不起字段名时，可以说明字段的业务含义。设计由别人完成时，说清你实际使用和修改的范围。</p>
+      </article>
+    </section>
 
     <section id="tips-aid" class="tips-section">
       <h2>一、卡住：先救场</h2>

@@ -5,14 +5,13 @@ import { NButton, NPopconfirm, NSpin, useMessage } from "naive-ui";
 import { api } from "../api";
 import { renderMarkdown } from "../lib/markdown";
 import OptimizeText from "../components/OptimizeText.vue";
-import { durationLabel, resumeLabel, statLabel, timeLabel, topicLabel } from "../lib/format";
+import { elapsedLabel, interviewCounts, jobLabel, personLabel, sessionLabel, timeLabel } from "../lib/format";
 import type { Message, Session } from "../../shared/types.ts";
 import { API } from "../../shared/routes.ts";
 
 const route = useRoute(); const loading = ref(true);
 const router = useRouter();
 const message = useMessage();
-const refilingId = ref<number | null>(null);
 const deleting = ref(false);
 /** 正在删的那道题，用来禁用按钮防重复点击 */
 const deletingAttemptId = ref<number | null>(null);
@@ -57,47 +56,15 @@ interface Attempt {
   standardAnswer: string;
   /** 直接查看答案：没有作答，不计分、不归档 */
   revealed?: boolean;
-  historyUrl: string | null; sourcePath: string | null; knowledgeUrl: string | null;
   followups?: FollowupExchange[];
 }
 const detail = ref<{
   session: Session; messages: Message[]; attempts: Attempt[];
-  docsBaseUrl: string; questionCount: number; archivedCount: number; averageScore: number | null;
+  questionCount: number; answeredCount: number; viewedCount: number; unansweredCount: number; averageScore: number | null;
 }>();
 
-/** 补录这道题进知识库（归档时被跳过的题）。 */
-async function refile(attempt: Attempt) {
-  const current = detail.value;
-  if (!current) return;
-  refilingId.value = attempt.id;
-  try {
-    await api(
-      API.interviewArchiveAnswer(String(route.params.id), attempt.id), { method: "POST" });
-    // 重新读取服务端的归档状态与锚点链接，补录成功后不用刷新页面。
-    detail.value = await api(API.interviewReport(String(route.params.id)));
-    message.success("已补录进知识库");
-  } catch (error) {
-    message.error(error instanceof Error ? error.message : "补录失败");
-  } finally { refilingId.value = null; }
-}
 // 结束时生成的总评存在消息里，之前拿回来了却没渲染
 const summary = computed(() => detail.value?.messages.find((message) => message.kind === "summary")?.content ?? "");
-
-/** 题里的链接写的是文档站路径（.md），VuePress 实际渲染成 .html */
-function docsLink(url: string | null) {
-  const base = detail.value?.docsBaseUrl;
-  return url && base ? `${base}${url.replace(/\.md(?=#|$)/, ".html")}` : "";
-}
-/** JD 的文件名（去掉路径与后缀），和简历的显示口径一致 */
-function jdLabel(jdPath: string) {
-  return (jdPath ?? "").split(/[\\/]/).pop()?.replace(/\.[^.]+$/, "") ?? "";
-}
-
-/** 服务端已经拼好带锚点的相对 URL（/series/knowledge/…​.html#锚点），这里只补基址 */
-function knowledgeLink(url: string | null) {
-  const base = detail.value?.docsBaseUrl;
-  return url && base ? `${base}${url}` : "";
-}
 
 onMounted(async () => { try { detail.value = await api(API.interviewReport(String(route.params.id))); } finally { loading.value = false; } });
 </script>
@@ -108,22 +75,26 @@ onMounted(async () => { try { detail.value = await api(API.interviewReport(Strin
       <div class="detail-hero">
         <div>
           <div class="eyebrow">INTERVIEW REVIEW</div>
-          <h1>{{ topicLabel(detail.session.series, detail.session.chapterPath) }}</h1>
-          <p>
-            {{ resumeLabel(detail.session.resumePath) }}<span v-if="detail.session.durationMinutes"> · {{ durationLabel(detail.session.durationMinutes) }}</span>
-            · {{ timeLabel(detail.session.startedAt) }}
-          </p>
-          <p v-if="detail.session.jdPath" class="hero-jd">目标岗位：{{ jdLabel(detail.session.jdPath) }}</p>
+          <h1>{{ sessionLabel(detail.session) }}</h1>
+          <dl class="history-meta">
+            <div><dt>面试人</dt><dd>{{ personLabel(detail.session.resumePath) || "未记录" }}</dd></div>
+            <div><dt>面试简历</dt><dd>{{ detail.session.resumePath?.split(/[\\/]/).pop() || "未记录" }}</dd></div>
+            <div><dt>进行方式</dt><dd>{{ detail.session.settings?.full ? "完整模拟" : "专项练习" }}</dd></div>
+            <div v-if="detail.session.jdPath"><dt>目标岗位</dt><dd>{{ jobLabel(detail.session.jdPath) }}</dd></div>
+            <div><dt>开始</dt><dd>{{ timeLabel(detail.session.startedAt) }}</dd></div>
+            <div v-if="detail.session.endedAt"><dt>结束</dt><dd>{{ timeLabel(detail.session.endedAt) }}</dd></div>
+            <div><dt>用时</dt><dd>{{ elapsedLabel(detail.session) }}</dd></div>
+            <div v-if="detail.averageScore !== null"><dt>均分</dt><dd>{{ detail.averageScore }}/100</dd></div>
+          </dl>
         </div>
         <div class="hero-actions">
-          <span class="hero-stat">{{ statLabel(detail.averageScore, detail.questionCount, detail.archivedCount) }}</span>
+          <span class="hero-stat">{{ interviewCounts(detail) }}</span>
           <n-popconfirm @positive-click="removeSession">
             <template #trigger>
               <button class="hero-delete" :disabled="deleting" title="删除本场历史记录">删除本场记录</button>
             </template>
             <div class="confirm-body">
               <p>本场记录将删除，无法恢复。</p>
-              <p>已归档的题目不受影响。</p>
             </div>
           </n-popconfirm>
         </div>
@@ -134,7 +105,7 @@ onMounted(async () => { try { detail.value = await api(API.interviewReport(Strin
         <div class="summary-body" v-html="renderMarkdown(summary)" />
       </section>
       <div class="attempts">
-        <article v-for="(attempt, index) in detail.attempts" :key="index" class="attempt-card">
+        <article v-for="(attempt, index) in detail.attempts" :key="attempt.id" class="attempt-card">
           <div class="score" :class="{ 'score-skip': attempt.revealed }">
             <template v-if="attempt.revealed">—<small>未作答</small></template>
             <template v-else>{{ attempt.evaluation.score }}<small>/100</small></template>
@@ -142,17 +113,8 @@ onMounted(async () => { try { detail.value = await api(API.interviewReport(Strin
           <div>
             <div class="attempt-head">
               <span class="message-label">问题 {{ index + 1 }}</span>
-              <span v-if="attempt.revealed" class="attempt-skip">参考答案 · 未作答</span>
+              <span v-if="attempt.revealed" class="attempt-skip">仅看参考答案</span>
               <div class="attempt-links">
-                <template v-if="attempt.historyUrl || attempt.knowledgeUrl">
-                  <a v-if="attempt.historyUrl" class="review-link" :href="docsLink(attempt.historyUrl)" target="_blank" rel="noreferrer">答题历史</a>
-                  <a v-if="attempt.knowledgeUrl" class="review-link" :href="knowledgeLink(attempt.knowledgeUrl)" target="_blank" rel="noreferrer">知识库</a>
-                </template>
-                <!-- 只是看了答案，没作答就不存在「补录」这回事 -->
-                <template v-else-if="!attempt.revealed">
-                  <span class="attempt-unfiled">这题未进知识库</span>
-                  <n-button size="tiny" :loading="refilingId === attempt.id" @click="refile(attempt)">再次归档</n-button>
-                </template>
                 <!-- 进行中的场次不给删：后续出题的上下文会对不上，结束后再删 -->
                 <n-popconfirm v-if="detail.session.status === 'completed'" @positive-click="removeAttempt(attempt)">
                   <template #trigger>
@@ -160,7 +122,6 @@ onMounted(async () => { try { detail.value = await api(API.interviewReport(Strin
                   </template>
                   <div class="confirm-body">
                     <p>这道题的题目、我的回答、点评与追问将一起删除，无法恢复。</p>
-                    <p>已归档的题库与答题历史不受影响。</p>
                   </div>
                 </n-popconfirm>
               </div>
@@ -174,7 +135,7 @@ onMounted(async () => { try { detail.value = await api(API.interviewReport(Strin
                 <OptimizeText
                   :session-id="String(route.params.id)"
                   :attempt-id="attempt.id"
-                  placeholder="想怎么改？比如：再简洁一点、补一个例子、这句话不准确"
+                  kind="answer"
                   @optimized="reloadReport"
                 />
               </div>
@@ -188,6 +149,7 @@ onMounted(async () => { try { detail.value = await api(API.interviewReport(Strin
               <summary class="fold-summary">面试官点评</summary>
               <!-- eslint-disable-next-line vue/no-v-html -- markdown-it 以 html:false 渲染，已转义原始 HTML -->
               <div class="attempt-comment" v-html="renderMarkdown(attempt.evaluation.comment)" />
+              <OptimizeText :session-id="String(route.params.id)" :attempt-id="attempt.id" kind="evaluation" @optimized="reloadReport" />
             </details>
             <!-- 追问挂在这道题下面：第一层看全部问题，点开某条再看面试官回应 -->
             <details v-if="attempt.followups?.length" class="fold">
@@ -206,7 +168,7 @@ onMounted(async () => { try { detail.value = await api(API.interviewReport(Strin
                       v-if="item.id"
                       :session-id="String(route.params.id)"
                       :message-id="item.id"
-                      placeholder="想怎么改？比如：再简洁一点、换个说法"
+                      kind="followup"
                       @optimized="reloadReport"
                     />
                   </div>

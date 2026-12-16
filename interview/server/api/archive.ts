@@ -15,38 +15,48 @@ export default [
   {
     method: "POST",
     pattern: PATTERN.interviewArchiveAnswer,
-    handler: async ({ params }) => {
+    handler: async ({ params, body }) => withArchiveLock(async () => {
       const session = rowToSession(db.prepare("SELECT * FROM sessions WHERE id=?").get(params.id) as never);
       if (!session) throw new HttpError(404, "面试记录不存在");
       const attempt = db.prepare("SELECT * FROM attempts WHERE id=? AND session_id=?").get(Number(params.index), session.id);
       if (!attempt) throw new HttpError(404, "作答记录不存在");
 
-      const title = String(attempt.question_title);
+      if (session.status !== "completed" || Number(attempt.revealed)) throw new HttpError(409, "只能归档已结束面试中的有效作答");
+      if (["archived", "linked"].includes(String(attempt.archive_status))) return { ok: true };
+      if (body.confirmPublic !== true) throw new HttpError(400, "请确认题干和答案已经去除个人及业务敏感信息");
+      const title = String(body.title ?? attempt.question_title).trim();
       // 已经入库就直接返回，避免重复追加
-      const already = db.prepare("SELECT source_path,history_url FROM questions WHERE normalized_title=?").get(normalizeTitle(title));
-      if (already) return { historyUrl: already.history_url, sourcePath: already.source_path };
+      const already = db.prepare("SELECT id,title,source_path,history_url FROM questions WHERE normalized_title=?").get(normalizeTitle(title));
+
 
       // 标准答案优先用归档时存下的；旧记录没存，就用会话当前题兜底
       const current = session.currentQuestion as any;
       const fallback = current && normalizeTitle(current.title) === normalizeTitle(title) ? current.standardAnswer : "";
-      const standardAnswer = String(attempt.standard_answer) || fallback || "";
+      const standardAnswer = String(body.standardAnswer ?? (attempt.standard_answer || fallback)).trim();
       if (!standardAnswer) throw new HttpError(400, "这题的标准答案没有留存，无法补录");
 
-      const chapterPath = String(attempt.source_path ?? "").trim() || session.chapterPath;
-      if (!chapterPath) throw new HttpError(400, "这题的归档章节没有留存，无法补录");
+      const chapterPath = String(already?.source_path ?? body.chapterPath ?? attempt.source_path ?? "").trim() || session.chapterPath;
+      if (!/^[^./\\][^/\\]*\/[^./\\][^/\\]*\.md$/u.test(chapterPath)) throw new HttpError(400, "请选择分类与章节，格式为 分类/章节.md");
 
-      const result = await withArchiveLock(() => refileQuestion({
+      const result = await refileQuestion({
         agent,
         questionIndex,
         knowledgeRoot: config.knowledgeRoot,
         privateHistoryRoot: config.privateHistoryRoot,
         chapterPath,
-        title,
+        title: String(already?.title ?? title),
         standardAnswer,
-      }));
-      if (!result.ok) throw new HttpError(400, `补录失败：${result.reason}`);
-      if (!attempt.standard_answer) db.prepare("UPDATE attempts SET standard_answer=? WHERE id=?").run(standardAnswer, attempt.id);
+        rawAnswer: String(attempt.raw_answer),
+        existing: Boolean(already),
+      });
+      if (!result.ok) {
+        db.prepare("UPDATE attempts SET archive_status='failed' WHERE id=?").run(attempt.id);
+        throw new HttpError(400, `归档失败：${result.reason}`);
+      }
+      const target = already ?? db.prepare("SELECT id FROM questions WHERE normalized_title=? AND source_path=?").get(normalizeTitle(title), chapterPath);
+      db.prepare("UPDATE attempts SET archive_status=?, question_id=?, source_path=? WHERE id=?")
+        .run(already ? "linked" : "archived", String(target?.id ?? ""), chapterPath, attempt.id);
       return { historyUrl: result.historyUrl, sourcePath: chapterPath };
-    },
+    }),
   },
 ] as Route[];
