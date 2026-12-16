@@ -1204,7 +1204,7 @@ onBeforeUnmount(() => { window.clearInterval(timer); activeRequest.value?.abort(
             <n-button :disabled="!active || sending || pausing" @click="endConfirmOpen = true">结束</n-button>
             <n-button v-if="!session?.settings?.full" :class="{ 'btn-loading': pendingAction === 'reveal' }" :disabled="!active || sending || pausing || !session?.currentQuestion || Boolean(session.currentQuestion?.revealed)" :loading="pendingAction === 'reveal'" @click="act('reveal')">查看答案</n-button>
             <n-button :class="{ 'btn-loading': pendingAction === 'next' }" :disabled="!active || sending || pausing" :loading="pendingAction === 'next'" @click="act('next')">下一题</n-button>
-            <n-button v-if="activeRequest" type="warning" :disabled="activeRequest.signal.aborted" @click="stopGenerating">停止生成</n-button>
+            <n-button v-if="activeRequest" type="warning" :disabled="activeRequest.signal.aborted" @click="stopGenerating">停止</n-button>
             <n-button v-else type="primary" :class="{ 'btn-loading': pendingAction === 'send' }" :disabled="!session || paused || !draft.trim() || pausing" :loading="pendingAction === 'send'" @click="send()">发送</n-button>
           </div>
         </div>

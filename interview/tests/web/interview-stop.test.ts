@@ -21,7 +21,7 @@ test("取消发送恢复旧草稿，但不覆盖等待期间输入的新草稿",
   }
 });
 
-test("发送期间主按钮显示停止生成，空草稿不影响停止入口", async () => {
+test("发送期间主按钮显示停止，空草稿不影响停止入口", async () => {
   const source = fs.readFileSync(new URL("../../web/pages/InterviewWorkspace.vue", import.meta.url), "utf8");
   const toolbar = source.match(/<div class="composer-actions">[\s\S]*?<\/div>/)?.[0];
   assert.ok(toolbar);
@@ -41,12 +41,12 @@ test("发送期间主按钮显示停止生成，空草稿不影响停止入口",
     }));
     const html = await renderToString(app);
     if (running) {
-      assert.match(html, /<button[^>]*>停止生成<\/button>/);
-      assert.doesNotMatch(html, /<button[^>]*disabled[^>]*>停止生成/);
+      assert.match(html, /<button[^>]*>停止<\/button>/);
+      assert.doesNotMatch(html, /<button[^>]*disabled[^>]*>停止/);
       assert.doesNotMatch(html, />发送<\/button>/);
     } else {
       assert.match(html, />发送<\/button>/);
-      assert.doesNotMatch(html, /停止生成/);
+      assert.doesNotMatch(html, />停止<\/button>/);
     }
   }
 });
