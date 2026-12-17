@@ -743,6 +743,12 @@ async function restore() {
   try {
     const data = await api<{ session: Session; messages: Message[] }>(API.interview(id));
     session.value = data.session; messages.value = data.messages;
+    // 上次切后台或关页面时自动暂停的：回到页面直接续上，不让用户再点「继续」
+    if (data.session.status !== "paused") localStorage.removeItem(AUTO_PAUSED_KEY);
+    else if (localStorage.getItem(AUTO_PAUSED_KEY) === data.session.id) {
+      const resumed = await api<{ session: Session }>(API.interviewResume(data.session.id), { method: "POST" }).catch(() => null);
+      if (resumed) { session.value = resumed.session; localStorage.removeItem(AUTO_PAUSED_KEY); }
+    }
     // 恢复的历史消息不算「新消息」，把水位抬到最新一条，避免一刷新就自动念旧题
     spokenThrough.value = messages.value.at(-1)?.id ?? 0;
     // 面板跟着进行中的会话走，否则显示的是上次的选择、和当前面试对不上
@@ -980,36 +986,51 @@ async function togglePause() {
  * 只恢复「自动暂停」的那一次，用户手动点暂停的不会被自动继续。
  */
 const autoPaused = ref(false);
-async function pauseOnLeave() {
+/** 自动暂停的会话 id 记在本地：下次回到页面直接续上，不让用户再点「继续」 */
+const AUTO_PAUSED_KEY = "interview-auto-paused";
+let pauseInFlight: Promise<void> | null = null;
+
+function pauseOnLeave() {
   if (!session.value || paused.value || finished.value || pausing.value || sending.value) return;
-  pausing.value = true;
-  try {
-    const data = await api<{ session: Session }>(API.interviewPause(session.value.id), { method: "POST" });
-    session.value = data.session;
-    autoPaused.value = true;
-  } catch {
-    // 切后台失败不打扰：回到页面还能手动暂停
-  } finally { pausing.value = false; }
+  const id = session.value.id;
+  pauseInFlight = (async () => {
+    pausing.value = true;
+    try {
+      const data = await api<{ session: Session }>(API.interviewPause(id), { method: "POST" });
+      session.value = data.session;
+      autoPaused.value = true;
+      localStorage.setItem(AUTO_PAUSED_KEY, id);
+    } catch {
+      // 正在处理消息时服务端拒绝暂停：等这一轮结束，下次切后台再停
+    } finally {
+      pausing.value = false;
+      pauseInFlight = null;
+    }
+  })();
 }
 
+/** 回到前台：先等暂停请求落地，再续上，避免竞态留下「已暂停」 */
 async function resumeOnReturn() {
+  if (pauseInFlight) await pauseInFlight;
   if (!autoPaused.value || !session.value) return;
   autoPaused.value = false;
   if (!paused.value) return;
   try {
     const data = await api<{ session: Session }>(API.interviewResume(session.value.id), { method: "POST" });
     session.value = data.session;
+    localStorage.removeItem(AUTO_PAUSED_KEY);
   } catch (error) { toast.error((error as Error).message); }
 }
 
 function onVisibilityChange() {
-  if (document.visibilityState === "hidden") void pauseOnLeave();
+  if (document.visibilityState === "hidden") pauseOnLeave();
   else void resumeOnReturn();
 }
 
-/** 关页面或刷新时等不到响应，用 keepalive 把暂停请求发出去 */
+/** 关页面或刷新时等不到响应，用 keepalive 把暂停请求发出去；回来时按标记直接续上 */
 function pauseOnUnload() {
   if (!session.value || paused.value || finished.value || sending.value) return;
+  localStorage.setItem(AUTO_PAUSED_KEY, session.value.id);
   void fetch(API.interviewPause(session.value.id), { method: "POST", keepalive: true });
 }
 
@@ -1070,7 +1091,7 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   document.removeEventListener("visibilitychange", onVisibilityChange);
   window.removeEventListener("pagehide", pauseOnUnload);
-  void pauseOnLeave();
+  pauseOnLeave();
   window.clearInterval(timer); activeRequest.value?.abort(); cancelCapture(); releaseSpace(); stopSpeak(); if (holdVoiceTimer) window.clearTimeout(holdVoiceTimer);
 });
 </script>
