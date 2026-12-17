@@ -22,6 +22,9 @@ import {
   rowToSession, ruleSnapshot, sessionLocks, listAttempts,
 } from "../context.ts";
 
+/** 会话时长只做记录与展示：统一按 15 分钟记，不参与超时收尾 */
+const SESSION_DURATION_MINUTES = 15;
+
 function requireSession(id: string) {
   const session = rowToSession(db.prepare("SELECT * FROM sessions WHERE id=?").get(id) as never);
   if (!session) throw new HttpError(404, "面试记录不存在");
@@ -103,8 +106,8 @@ export default [
         // 留空 = 选的是「全部」：本分类下由模型挑章节。岗位定制同样是空，只是它的分类也归模型定
         chapterPath: hrMode ? HR_CHAPTER : settings.full || jdMode || mode === "coding" ? "" : String(body.chapterPath ?? "").trim(),
         mode,
-        // 兼容旧数据库字段，当前场次只累计用时
-        durationMinutes: 0,
+        // 时长只做记录与展示，固定按 15 分钟记，不参与超时收尾
+        durationMinutes: SESSION_DURATION_MINUTES,
         settings,
         status: "active",
         startedAt: new Date().toISOString(),
