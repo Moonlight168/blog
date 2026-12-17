@@ -1,6 +1,7 @@
 import { readPrompt, renderPrompt } from "../../infra/prompts.ts";
 import { apiUrl } from "../../infra/config/index.ts";
 import { MAX_PROSE_LINES, normalizeAnchor } from "../archive/format.ts";
+import { answerFramework, type AnswerFramework } from "./framework.ts";
 import { friendlyNetworkError, httpStatusHint } from "../../infra/network.ts";
 import type { ServiceConfig } from "../../infra/config/index.ts";
 import type { Focus, Session, SessionWithFocus, TopicSeries } from "../../../shared/types.ts";
@@ -260,13 +261,33 @@ export class InterviewAgent {
     return this.#chat([{ role: "system", content: system }, { role: "user", content: user }], temperature, options);
   }
 
+  /** 模型漏掉框架时，用同一模型只判断这道题；仍无有效结果就如实失败。 */
+  async chooseFramework(question: string): Promise<AnswerFramework> {
+    if (!question.trim()) throw new Error("题干为空，无法判断答题框架");
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const result = await this.#json(
+        renderPrompt("interview/framework#classify-system"),
+        renderPrompt("interview/framework#classify-input", { v1: question }),
+        STABLE_TEMPERATURE, { operation: "framework", maxTokens: SMALL_JSON_MAX_TOKENS },
+      );
+      const framework = answerFramework(result.framework);
+      if (framework) return framework;
+    }
+    throw new Error("模型未能判断答题框架，请重试出题");
+  }
+
+  async #ensureFramework(result: Record<string, unknown>): Promise<void> {
+    result.framework = answerFramework(result.framework)
+      ?? await this.chooseFramework(String(result.prompt ?? result.title ?? ""));
+  }
+
   /**
    * 人事面试（行为面）：问经历、动机、协作、稳定性这类问题，不问技术细节。
    * 标准答案写成候选人**当场会说的第一人称口语**，不是分点笔记——行为面背要点没用，
    * 面试官要听的是你怎么把事情讲下来。
    */
   async #generateHrQuestion({ session }: { session: SessionWithFocus }): Promise<unknown> {
-    const system = renderPrompt("interview/hr-question#system", { v1: MAX_PROSE_LINES }) + settingsPrompt(session) + wordingPrompt(session);
+    const system = renderPrompt("interview/hr-question#system", { v1: MAX_PROSE_LINES }) + settingsPrompt(session) + wordingPrompt(session) + "\n" + renderPrompt("interview/framework#system");
     const user = renderPrompt("interview/hr-question#user", { v1: session.jdExcerpt ? renderPrompt("interview/hr-question#user-yes", { v1: session.jdExcerpt.slice(0, 2_000) }) : "", v2: resumeBlock(session), v3: focusBlock(session.nextFocus), v4: askedBlock(session) });
 
     for (let attempt = 1; attempt <= 2; attempt += 1) {
@@ -277,7 +298,7 @@ export class InterviewAgent {
       // 模型不一定保留反引号，代码里统一成最初那版锚点写法
       result.standardAnswer = normalizeAnchor(String(result.standardAnswer ?? ""));
       const broken = !result.title?.match(/[？?]$/u) || !result.standardAnswer ? "模型生成的题目结构不完整" : "";
-      if (!broken) return result;
+      if (!broken) { await this.#ensureFramework(result); return result; }
       if (attempt === 2) throw new Error(broken);
     }
     throw new Error("模型生成的题目结构不完整");
@@ -289,7 +310,7 @@ export class InterviewAgent {
         renderPrompt("interview/coding#system", {
           kind: session.currentQuestion?.topic === "SQL" ? "sql" : "algorithm",
           difficulty: session.settings?.codingDifficulty ?? "依据岗位等级",
-        }) + settingsPrompt(session) + wordingPrompt(session)
+        }) + settingsPrompt(session) + wordingPrompt(session) + "\n" + renderPrompt("interview/framework#system")
           + "\n这是对原编码题的口头追问。继续讨论候选人自己的解法、正确性或边界，只选一项。保留原题，不另外生成编程任务或样例。",
         String(session.currentQuestion?.prompt ?? "") + adaptiveInput(session),
         CREATIVE_TEMPERATURE, { operation: "question", maxTokens: 1800 },
@@ -298,9 +319,11 @@ export class InterviewAgent {
       if (![result.title, result.prompt, result.standardAnswer].every(item => typeof item === "string" && item.trim())) {
         throw new Error("模型没有返回完整的编码追问");
       }
+      await this.#ensureFramework(result);
       return {
         title: result.title, prompt: result.prompt, standardAnswer: normalizeAnchor(result.standardAnswer),
         series: "编码", topic: session.currentQuestion?.topic ?? "算法", followupDepth: session.adaptiveContext.depth,
+        framework: result.framework,
       };
     }
     const index = session.codingIndex ?? 0;
@@ -322,7 +345,7 @@ export class InterviewAgent {
     const task = kind === "algorithm" ? slug : selected.slice(difficulty.length + 1);
     const source = kind === "algorithm" ? `Hot 100 #${id}` : "SQL · " + task;
     const result = await this.#json(
-      renderPrompt("interview/coding#system", { kind, difficulty }) + wordingPrompt(session),
+      renderPrompt("interview/coding#system", { kind, difficulty }) + wordingPrompt(session) + "\n" + renderPrompt("interview/framework#system"),
       renderPrompt("interview/coding#input", { task }),
       CREATIVE_TEMPERATURE, { operation: "question", maxTokens: 2800 },
     );
@@ -330,10 +353,12 @@ export class InterviewAgent {
       throw new Error("模型没有返回完整的编码题");
     }
     const link = kind === "algorithm" ? `\n\n[原题](https://leetcode.com/problems/${slug}/)` : "";
+    await this.#ensureFramework(result);
     return {
       title: `[${source}] ${result.title}`, prompt: `**${source}**\n\n${result.prompt}${link}`,
       standardAnswer: normalizeAnchor(result.standardAnswer),
       series: "编码", topic: kind === "algorithm" ? "算法" : "SQL",
+      framework: result.framework,
     };
   }
 
@@ -375,7 +400,7 @@ export class InterviewAgent {
 
     // 出题走高温，偶尔会漏字段（实测漏过 topic）。给它一次补的机会，别让整道题出不来。
     for (let attempt = 1; attempt <= 2; attempt += 1) {
-      const result = await this.#json(system + settingsPrompt(session) + wordingPrompt(session),
+      const result = await this.#json(system + settingsPrompt(session) + wordingPrompt(session) + "\n" + renderPrompt("interview/framework#system"),
         user + adaptiveInput(session),
         CREATIVE_TEMPERATURE, { operation: "question", maxTokens: 1_800 });
       if (session.adaptiveContext && result.followup === false) return null;
@@ -387,7 +412,7 @@ export class InterviewAgent {
       const broken = !result.title?.match(/[？?]$/u) || !result.standardAnswer
         ? "模型生成的题目结构不完整"
         : (openMode && !String(result.topic ?? "").trim() ? "模型没有给出这道题归属的章节" : "");
-      if (!broken) return result;
+      if (!broken) { await this.#ensureFramework(result); return result; }
       if (attempt === 2) throw new Error(broken);
     }
     throw new Error("模型生成的题目结构不完整");
@@ -433,7 +458,7 @@ export class InterviewAgent {
     const catalog = this.questionIndex.topics();
     const chapters = catalog.find((item) => item.name === session.series)?.chapters.map((item) => item.name) ?? [];
     const result = await this.#json(
-      renderPrompt("interview/paper#system", { v1: count, v2: difficultyGuide(session), v3: session.settings?.full ? renderPrompt("interview/paper#full", { catalog: catalog.map(({ name, chapters }) => name + "：" + chapters.map(c => c.name).join("、")).join("\n") }) : openChapter ? renderPrompt("interview/paper#system-yes", { v1: session.series, v2: chapters.join("、") || "无" }) : "", v4: session.skillSnapshot }) + settingsPrompt(session) + wordingPrompt(session),
+      renderPrompt("interview/paper#system", { v1: count, v2: difficultyGuide(session), v3: session.settings?.full ? renderPrompt("interview/paper#full", { catalog: catalog.map(({ name, chapters }) => name + "：" + chapters.map(c => c.name).join("、")).join("\n") }) : openChapter ? renderPrompt("interview/paper#system-yes", { v1: session.series, v2: chapters.join("、") || "无" }) : "", v4: session.skillSnapshot }) + settingsPrompt(session) + wordingPrompt(session) + "\n" + renderPrompt("interview/framework#system"),
       renderPrompt("interview/paper#input", { v1: session.series, v2: session.chapterPath, v3: session.resumeExcerpt, v4: session.jdExcerpt ? renderPrompt("interview/paper#input-yes", { v1: session.jdExcerpt }) : "", v5: focusListBlock(session.nextFocuses), v6: askedBlock(session) }),
       CREATIVE_TEMPERATURE,
       { operation: "paper", maxTokens: 4_000 },
@@ -447,6 +472,7 @@ export class InterviewAgent {
         throw new Error("试卷题目缺少章节归属 topic");
       }
       question.standardAnswer = normalizeAnchor(String(question.standardAnswer));
+      await this.#ensureFramework(question);
     }
     return result.questions;
   }

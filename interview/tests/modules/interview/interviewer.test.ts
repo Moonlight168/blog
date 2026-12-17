@@ -71,6 +71,39 @@ test("真实面试问法覆盖后续普通题和基于回答的追问", async ()
   });
 });
 
+test("各类出题把答题框架交给模型判断，并保留返回值", async () => {
+  const base = { title: "在星辰系统里如何加锁？", prompt: "在星辰系统里如何加锁？", standardAnswer: "**锚点**：`顺序`", framework: "process" };
+  await withStubbedChat(base, async (agent, body) => {
+    assert.equal((await agent.generateQuestion({ session: makeSession() }))?.framework, "process");
+    assert.match(body().messages[0].content, /framework.*process.*tradeoff.*story/s);
+  });
+  await withStubbedChat(base, async (agent, body) => {
+    assert.equal((await agent.generateQuestion({ session: makeSession({ mode: "hr" }) }))?.framework, "process");
+    assert.match(body().messages[0].content, /framework/);
+  });
+  await withStubbedChat(base, async (agent, body) => {
+    assert.equal((await agent.generateQuestion({ session: makeSession({ mode: "coding", settings: {
+      full: false, autoArchive: false, level: "junior", project: "mixed", adaptive: false, autoNext: false,
+    } }) }))?.framework, "process");
+    assert.match(body().messages[0].content, /framework/);
+  });
+  await withStubbedChat({ questions: [base] }, async (agent, body) => {
+    assert.equal((await agent.generatePaper({ session: makeSession(), count: 1 }))[0].framework, "process");
+    assert.match(body().messages[0].content, /framework/);
+  });
+});
+
+test("出题漏掉框架时由模型补选；补选仍无效则明确失败", async () => {
+  await withSequence([JSON.stringify(QUESTION_REPLY), JSON.stringify({ framework: "process" })], async (agent) => {
+    assert.equal((await agent.generateQuestion({ session: makeSession() }))?.framework, "process");
+    assert.equal(bodies.length, 2, "只补选框架，不重出整道题");
+  });
+  await withSequence([JSON.stringify(QUESTION_REPLY), JSON.stringify({ framework: "unknown" })], async (agent) => {
+    await assert.rejects(agent.generateQuestion({ session: makeSession() }), /未能判断答题框架/);
+    assert.equal(bodies.length, 3, "无效框架应再向模型确认一次");
+  });
+});
+
 test("编码专项按难度选 Hot 100，完整编码模拟下一题轮到 SQL", async () => {
   const settings = { full: false, level: "junior", autoArchive: false, project: "mixed", adaptive: false, autoNext: false, codingDifficulty: "easy", codingType: "algorithm" } as const;
   const session = makeSession({ mode: "coding", settings });
@@ -177,7 +210,12 @@ const replyWith = (content: string): Response =>
 
 /** 桩固定回同一个 JSON 结果 */
 function withStubbedChat(reply: unknown, run: Scenario, options?: FetchOptions): Promise<void> {
-  const content = JSON.stringify(reply);
+  // 常规出题桩模拟模型遵守 schema；缺字段的回退路径另用 withSequence 单独测。
+  const withFramework = (value: any): any => value && typeof value === "object" && value.title && value.prompt && !("framework" in value)
+    ? { ...value, framework: "conclusion" } : value;
+  const shaped = reply && typeof reply === "object" && Array.isArray((reply as any).questions)
+    ? { ...reply, questions: (reply as any).questions.map(withFramework) } : withFramework(reply);
+  const content = JSON.stringify(shaped);
   return withFetch(async () => replyWith(content), run, options);
 }
 
@@ -523,7 +561,7 @@ test("结构不全时再试一次，第二次对了就用第二次的", async ()
   await withFetch(
     async (call) => {
       calls.push(call);
-      return replyWith(call === 0 ? '{"title":"没有问号","standardAnswer":"x"}' : '{"title":"题？","standardAnswer":"一段口语。"}');
+      return replyWith(call === 0 ? '{"title":"没有问号","standardAnswer":"x"}' : '{"title":"题？","standardAnswer":"一段口语。","framework":"story"}');
     },
     async (agent) => {
       const question = await agent.generateQuestion({
@@ -589,7 +627,7 @@ test("对象没闭合要说清楚，而不是抛一句看不懂的解析错", ()
 
 test("项目经历题允许基础业务与表字段细节，不编造标准答案", async () => {
   const session = makeSession({ mode: "jd", jdPath: "", resumeFocus: "project" });
-  await withStubbedChat({ title: "你负责的模块用了哪些核心表？", standardAnswer: "回答框架", topic: "数据库" }, async (agent, body) => {
+  await withStubbedChat({ title: "你负责的模块用了哪些核心表？", standardAnswer: "回答框架", topic: "数据库", framework: "process" }, async (agent, body) => {
     await agent.generateQuestion({ session });
     const system = String((body().messages as Array<{ content: string }>)[0].content);
     assert.match(system, /核心表/);

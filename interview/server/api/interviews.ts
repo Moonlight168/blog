@@ -137,6 +137,7 @@ export default [
             standardAnswer: "**锚点**：`身份 → 经历 → 匹配`\n用一句话交代身份，选一段相关经历说清自己的职责和成果，最后说明与岗位的匹配点。",
             privateTopic: true,
           };
+          session.currentQuestion.framework = await agent.chooseFramework(String(session.currentQuestion.prompt));
         } else {
           await prepareGeneration(session, 1);
           session.currentQuestion = await agent.generateQuestion({ session });

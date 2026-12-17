@@ -259,6 +259,10 @@ test("完整模拟仅在结束后公开评分和答案，暂停也不会泄露",
 });
 
 test("完整技术模拟可直接开始，忽略上次的练习范围与项目侧重", async (t) => {
+  const { agent } = await import("../../server/context.ts");
+  const originalChoose = agent.chooseFramework;
+  agent.chooseFramework = async () => "story";
+  t.after(() => { agent.chooseFramework = originalChoose; });
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), "full-interview-"));
   const oldDir = config.resumeDir;
   t.after(() => { config.resumeDir = oldDir; fs.rmSync(folder, { recursive: true, force: true }); });
@@ -285,4 +289,5 @@ test("完整技术模拟可直接开始，忽略上次的练习范围与项目�
   assert.equal(result.session.chapterPath, "");
   assert.equal(result.session.settings?.project, "mixed");
   assert.match(result.session.currentQuestion?.title ?? "", /自我介绍/);
+  assert.equal(result.session.currentQuestion?.framework, "story");
 });

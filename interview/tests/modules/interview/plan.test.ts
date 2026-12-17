@@ -7,7 +7,7 @@ import test from "node:test";
 import { asRow, openDatabase, rowToSession, saveSession, type Db } from "../../../server/db/index.ts";
 import type { SessionRow } from "../../../shared/types.ts";
 import { makeSession } from "../../helpers/factories.ts";
-import { chapterFocuses, ensurePlan, focusPayload, planKey, resumeFocuses, resumeSlice, takeFocuses } from "../../../server/modules/interview/plan.ts";
+import { chapterFocuses, ensurePlan, focusPayload, planKey, questionPayload, resumeFocuses, resumeSlice, takeFocuses } from "../../../server/modules/interview/plan.ts";
 
 function makeDb(): Db {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "focus-"));
@@ -24,6 +24,15 @@ function seedPlan(db: Db, key: string, labels: string[], cursor = 0) {
 const JD_SESSION = makeSession({
   mode: "jd", resumePath: "a.html", jdPath: "j.md", chapterPath: "",
   resumeExcerpt: "简历", jdExcerpt: "JD",
+});
+
+test("答题框架只采用模型随题返回的判断，缺失或无效时不猜", () => {
+  const session = makeSession({ currentQuestion: {
+    title: "Redis 分布式锁", prompt: "你在星辰系统里给会话加的 Redis 分布式锁，具体是怎么加锁和释放的？",
+  } });
+  assert.equal(questionPayload(session).framework, undefined);
+  assert.equal(questionPayload({ ...session, currentQuestion: { title: "Redis 分布式锁", framework: "process" } }).framework, "process");
+  assert.equal(questionPayload({ ...session, currentQuestion: { title: "Redis 分布式锁", framework: "unknown" } }).framework, undefined);
 });
 
 test("计划键：换简历、换 JD、换章节都是另一条进度线", () => {

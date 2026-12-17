@@ -8,6 +8,7 @@
  */
 
 import { createHash } from "node:crypto";
+import { answerFramework } from "./framework.ts";
 import type { Db } from "../../db/index.ts";
 import type { Focus, Session, SessionWithFocus } from "../../../shared/types.ts";
 
@@ -188,12 +189,13 @@ export function questionPayload(session: SessionWithFocus) {
   const depth = Number(question?.followupDepth ?? 0);
   const chapter = String(question?.topic ?? session.chapterPath.split("/").at(-1) ?? "").replace(/\.md$/i, "");
   const series = String(question?.series ?? (session.chapterPath ? session.series : ""));
+  const framework = answerFramework(question?.framework) ?? undefined;
   return {
     ...focusPayload(focus),
     category: chapter ? [series, chapter].filter(Boolean).join(" / ") : "",
     phase: question?.phase ?? focus?.phase,
     followup: depth > 0,
-    framework: session.mode === "hr" ? "story" : /为什么|取舍|权衡|选型/.test(question?.title ?? "")
-      ? "tradeoff" : focus?.phase === "project" && /经历|排查|遇到/.test(question?.title ?? "") ? "story" : "conclusion",
+    framework,
+    frameworkSource: framework ? "model" : undefined,
   };
 }
