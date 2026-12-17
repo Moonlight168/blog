@@ -952,6 +952,22 @@ async function send(value = draft.value) {
 
 /** 「下一题」「结束」「查看答案」是明确动作，直接告诉服务端，不经过模型判断。 */
 async function act(action: "next" | "end" | "reveal") {
+  // 当前题还没作答也没看答案就点「下一题」：先确认再跳。
+  // 不确认的话，出题请求一旦断连补显不及时，再点一次就是两道题连着蹦出来。
+  if (action === "next" && session.value?.mode !== "coding" && currentQuestionUntouched()) {
+    skipConfirmOpen.value = true;
+    return;
+  }
+  return executeAction(action);
+}
+
+/** 确认跳过后真正执行切题 */
+async function confirmSkip() {
+  skipConfirmOpen.value = false;
+  return executeAction("next");
+}
+
+async function executeAction(action: "next" | "end" | "reveal") {
   // 切题时先收掉还在跑的语音：否则迟到的识别/转写结果会写进下一题的输入框，
   // 看起来像一串杂音，还会把输入框撑高
   if (holdingVoice.value || mediaRecorder || voiceActive || transcribing.value || pendingVoiceAudio.value) cancelCapture();
@@ -964,6 +980,13 @@ async function act(action: "next" | "end" | "reveal") {
   } finally {
     pendingAction.value = "";
   }
+}
+
+/** 最后一条题目之后没有任何点评或标准答案，说明这道题还悬着没人碰过 */
+function currentQuestionUntouched(): boolean {
+  const index = messages.value.map((item) => item.kind).lastIndexOf("question");
+  if (index < 0) return false;
+  return !messages.value.slice(index + 1).some((item) => !item.pending && ["answer", "evaluation"].includes(item.kind ?? ""));
 }
 
 /** 暂停 / 继续：服务端只改状态与暂停计时，不调用模型。 */
@@ -1036,6 +1059,7 @@ function pauseOnUnload() {
 
 /** 结束面试前先问一句：这场要不要留下记录。 */
 const endConfirmOpen = ref(false);
+const skipConfirmOpen = ref(false);
 const discarding = ref(false);
 
 /** 保存并结束：走正常结束流程，服务端会生成总评并写入面试历史。 */
@@ -1317,6 +1341,14 @@ onBeforeUnmount(() => {
         <n-button :disabled="sending || discarding" @click="endConfirmOpen = false">取消</n-button>
         <n-button type="warning" :class="{ 'btn-loading': discarding }" :disabled="sending || discarding" :loading="discarding" @click="endAndDiscard">不保存结束</n-button>
         <n-button type="primary" :class="{ 'btn-loading': sending }" :disabled="discarding" :loading="sending" @click="endAndSave">保存并结束</n-button>
+      </template>
+    </n-modal>
+
+    <n-modal v-model:show="skipConfirmOpen" preset="dialog" title="跳过这道题？">
+      <p>这道题还没有作答，也没有查看答案，跳过后它不会计入本场表现。</p>
+      <template #action>
+        <n-button :disabled="sending" @click="skipConfirmOpen = false">先留着</n-button>
+        <n-button type="warning" :disabled="sending" @click="confirmSkip">跳过，进入下一题</n-button>
       </template>
     </n-modal>
   </div>
