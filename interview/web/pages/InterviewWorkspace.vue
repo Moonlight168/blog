@@ -630,16 +630,18 @@ const {
  */
 const FRAMEWORK_HELP: Record<string, { name: string; hint: string }> = {
   conclusion: { name: "结论先行", hint: "先正面回答，再补关键依据或一个例子。" },
-  tradeoff: { name: "问题 → 方案 → 取舍", hint: "先交代约束，再说做法和选择理由。" },
+  process: { name: "按步骤讲", hint: "按实际顺序说做法，再点出关键控制与结果。" },
+  tradeoff: { name: "问题-方案-取舍", hint: "先交代约束，再说做法和选择理由。" },
   story: { name: "讲经历（STAR）", hint: "说清背景、任务、自己的行动和结果。" },
 };
 function questionMeta(message: Message) {
   return message.kind === "question"
-    ? message.payload as { focus?: { label?: string; index?: number; round?: number }; category?: string; phase?: string; followup?: boolean; framework?: string } | null
+    ? message.payload as { focus?: { label?: string; index?: number; round?: number }; category?: string; phase?: string; followup?: boolean; framework?: string; frameworkSource?: string } | null
     : null;
 }
 function frameworkFor(message: Message) {
-  return FRAMEWORK_HELP[questionMeta(message)?.framework ?? ""];
+  const meta = questionMeta(message);
+  return meta?.frameworkSource === "model" ? FRAMEWORK_HELP[meta.framework ?? ""] : undefined;
 }
 const expandedFramework = ref<number | null>(null);
 function toggleFramework(index: number) {
@@ -973,6 +975,44 @@ async function togglePause() {
   finally { pausing.value = false; }
 }
 
+/**
+ * 切到后台或离开页面时自动暂停计时，回来自动继续。
+ * 只恢复「自动暂停」的那一次，用户手动点暂停的不会被自动继续。
+ */
+const autoPaused = ref(false);
+async function pauseOnLeave() {
+  if (!session.value || paused.value || finished.value || pausing.value || sending.value) return;
+  pausing.value = true;
+  try {
+    const data = await api<{ session: Session }>(API.interviewPause(session.value.id), { method: "POST" });
+    session.value = data.session;
+    autoPaused.value = true;
+  } catch {
+    // 切后台失败不打扰：回到页面还能手动暂停
+  } finally { pausing.value = false; }
+}
+
+async function resumeOnReturn() {
+  if (!autoPaused.value || !session.value) return;
+  autoPaused.value = false;
+  if (!paused.value) return;
+  try {
+    const data = await api<{ session: Session }>(API.interviewResume(session.value.id), { method: "POST" });
+    session.value = data.session;
+  } catch (error) { toast.error((error as Error).message); }
+}
+
+function onVisibilityChange() {
+  if (document.visibilityState === "hidden") void pauseOnLeave();
+  else void resumeOnReturn();
+}
+
+/** 关页面或刷新时等不到响应，用 keepalive 把暂停请求发出去 */
+function pauseOnUnload() {
+  if (!session.value || paused.value || finished.value || sending.value) return;
+  void fetch(API.interviewPause(session.value.id), { method: "POST", keepalive: true });
+}
+
 /** 结束面试前先问一句：这场要不要留下记录。 */
 const endConfirmOpen = ref(false);
 const discarding = ref(false);
@@ -1024,8 +1064,15 @@ onMounted(async () => {
   timer = window.setInterval(() => {
     now.value = Date.now();
   }, 1000);
+  document.addEventListener("visibilitychange", onVisibilityChange);
+  window.addEventListener("pagehide", pauseOnUnload);
 });
-onBeforeUnmount(() => { window.clearInterval(timer); activeRequest.value?.abort(); cancelCapture(); releaseSpace(); stopSpeak(); if (holdVoiceTimer) window.clearTimeout(holdVoiceTimer); });
+onBeforeUnmount(() => {
+  document.removeEventListener("visibilitychange", onVisibilityChange);
+  window.removeEventListener("pagehide", pauseOnUnload);
+  void pauseOnLeave();
+  window.clearInterval(timer); activeRequest.value?.abort(); cancelCapture(); releaseSpace(); stopSpeak(); if (holdVoiceTimer) window.clearTimeout(holdVoiceTimer);
+});
 </script>
 
 <template>
