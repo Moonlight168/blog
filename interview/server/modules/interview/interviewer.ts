@@ -448,7 +448,7 @@ export class InterviewAgent {
       ? this.#forceProjectFacts(session, [session.nextFocus?.anchor, session.nextFocus?.label, session.adaptiveContext?.question, session.currentQuestion?.title, session.nextFocus?.section])
       : { fact: null, facts: [] };
     const projectFactsText = forced.fact
-      ? `\n【项目事实 · ${forced.fact.name}】（仅作核对：只引用与本题相关的部分，不要逐条照搬，不要提及「底稿」「材料」）\n${forced.fact.content}\n`
+      ? `\n【项目事实 · ${forced.fact.name}】（仅用于把标准答案写准确：只引用与本题相关的部分，不要逐条照搬；不能把其中的协议名、表名、字段名、内部流程细节写进题干或标题——面试官只根据简历提问；不要提及「底稿」「材料」）\n${forced.fact.content}\n`
       : "";
     // 顺序是有意的：模式/简历/JD 在一次会话里都不变，放前面才能命中上下文缓存；
     // 每次都变的「已问过的题」追加在最末尾，只让尾巴变化。
@@ -622,7 +622,7 @@ export class InterviewAgent {
       v2: rawAnswer ? renderPrompt("interview/answer-optimize#input-yes", { v1: rawAnswer }) : "",
       v3: answer,
       v4: instruction,
-      v5: `${resume ? `\n候选人简历：\n${resume}\n` : ""}${forced ? `\n【项目事实 · ${forced.name}】（仅作核对：只引用与本题相关的部分，不要逐条照搬，不要提及「底稿」「材料」）\n${forced.content}\n` : ""}`,
+      v5: `${resume ? `\n候选人简历：\n${resume}\n` : ""}${forced ? `\n【项目事实 · ${forced.name}】（仅作核对：只引用与本题相关的部分，不要逐条照搬；不要改动题干，也不要提及「底稿」「材料」）\n${forced.content}\n` : ""}`,
     });
     const result = forced
       ? await this.#json(renderPrompt("interview/answer-optimize#system"), user, STABLE_TEMPERATURE, { operation: "answer_optimize", maxTokens: 2_500 })
