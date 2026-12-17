@@ -183,6 +183,42 @@ export function resumeSlice(markdown: string, focus: Focus): string {
   return "";
 }
 
+/** 按二级标题取简历板块正文（如「专业技能」「实习经历」）；没有该板块返回空串 */
+export function resumeSections(markdown: string, names: string[]): string {
+  if (!markdown) return "";
+  const wanted = new Set(names.map((name) => name.trim()));
+  const out: string[] = [];
+  let buffer: string[] | null = null;
+  for (const line of String(markdown).split(/\r?\n/)) {
+    const heading = /^##\s+(.+?)\s*$/.exec(line);
+    if (heading) {
+      if (buffer?.length) out.push(buffer.join("\n").trim());
+      buffer = wanted.has(heading[1].trim()) ? [line] : null;
+      continue;
+    }
+    if (buffer) buffer.push(line);
+  }
+  if (buffer?.length) out.push(buffer.join("\n").trim());
+  return out.filter(Boolean).join("\n\n");
+}
+
+/**
+ * 按题型取简历片段：八股 → 专业技能；项目 → 实习经历 + 项目经历；
+ * 其他（看法 / hr / 未知）返回空串，调用方发完整简历。
+ */
+export function resumeForPhase(markdown: string, phase?: string): string {
+  if (phase === "basics") return resumeSections(markdown, ["专业技能"]);
+  if (phase === "project") return resumeSections(markdown, ["实习经历", "项目经历"]);
+  return "";
+}
+
+/** 优化答案等拿不到考点时用：能切片按题型切，切不了/看法/未知就发完整简历 */
+export function resumeForPrompt(markdown: string, phase?: string): string {
+  if (!markdown) return "";
+  if (phase === "basics" || phase === "project") return resumeForPhase(markdown, phase) || markdown;
+  return markdown;
+}
+
 export function questionPayload(session: SessionWithFocus) {
   const question = session.currentQuestion;
   const focus = session.nextFocus ?? session.nextFocuses?.[session.paperIndex ?? 0];

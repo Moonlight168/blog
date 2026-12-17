@@ -5,7 +5,7 @@ import { InterviewAgent } from "./modules/interview/interviewer.ts";
 import { config } from "./infra/config/index.ts";
 import { addMessage, openDatabase, rowToSession, saveSession } from "./db/index.ts";
 import { EmbeddingClient } from "./infra/external/embeddings.ts";
-import { ensurePlan, focusPayload, resumeSlice, takeFocuses } from "./modules/interview/plan.ts";
+import { ensurePlan, focusPayload, resumeForPhase, resumeSlice, takeFocuses } from "./modules/interview/plan.ts";
 import { InterviewChatAgent } from "./agent/runtime.ts";
 import { DocumentEditorAgent } from "./agent/editor.ts";
 import { QuestionIndex } from "./modules/question/index.ts";
@@ -216,6 +216,9 @@ export async function prepareGeneration(session: Session, count = 1, allowAdapti
     if (answer && !/^(?:不会|不知道|不了解|没做过|不清楚|跳过)[。！!…\s]*$/u.test(answer)) {
       const phase = prior.phase === "basics" || prior.phase === "project" || prior.phase === "view" ? prior.phase : undefined;
       target.adaptiveContext = { question: prior.title, answer: answer.slice(0, 1800), depth: Number(prior.followupDepth ?? 0) + 1, phase };
+      // 追问沿用上一题的题型切片：八股切专业技能，项目切实习/项目经历，看法与未知回退完整简历
+      const adaptiveSnippet = resumeForPhase(session.resumeExcerpt ?? "", phase);
+      target.resumeSnippet = adaptiveSnippet || undefined;
       return;
     }
   }
@@ -229,10 +232,17 @@ export async function prepareGeneration(session: Session, count = 1, allowAdapti
   if (!focuses.length) return;
   if (count > 1) { target.nextFocuses = focuses; return; }
   target.nextFocus = focuses[0];
-  // 八股考点名不在简历里，切片切不到时改用「专业技能」整段，别回退到整篇简历
+  // 按题型切简历：八股只发「专业技能」，项目发「实习经历 + 项目经历」，
+  // 看法 / hr 不带片段（resumeBlock 会用完整简历）。板块名对不上时退回旧的切片。
   const resume = session.resumeExcerpt ?? "";
-  target.resumeSnippet = resumeSlice(resume, focuses[0])
-    || (focuses[0].phase === "basics" ? resumeSlice(resume, { section: "专业技能" }) : "");
+  const phase = focuses[0].phase ?? (session.mode === "interview"
+    ? (session.chapterPath.split("/")[0] === "我的项目" ? "project" : "basics")
+    : undefined);
+  if (phase === "basics" || phase === "project") {
+    target.resumeSnippet = resumeForPhase(resume, phase) || resumeSlice(resume, focuses[0]) || undefined;
+  } else {
+    target.resumeSnippet = undefined;
+  }
 }
 
 /**

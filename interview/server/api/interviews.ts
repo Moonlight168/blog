@@ -121,10 +121,10 @@ export default [
         currentQuestion: null,
         completedCount: 0,
         skillSnapshot: ruleSnapshot(),
-        resumeExcerpt: readResume(body.resumePath).slice(0, 12_000),
+        resumeExcerpt: readResume(body.resumePath),
         jdPath: jdPath || "",
         // readResume 对 .md/.txt 原样读、对 .html 转 Markdown，JD 也走同一条路
-        jdExcerpt: jdPath ? readResume(jdPath).slice(0, 8_000) : "",
+        jdExcerpt: jdPath ? readResume(jdPath) : "",
         // 目标岗位为空（简历深挖）时也保留方向，技能/项目只圈定简历侧范围
         resumeFocus,
         paperQuestions: [],
@@ -453,6 +453,9 @@ export default [
       if (kind !== "followup" && !attempt) throw new HttpError(404, "作答记录不存在");
       const blockIds = attempt ? attemptMessageIds(messages, attempts.length, index) : [];
       const linkedMessage = selectedMessage ?? messages.find((item) => item.id !== undefined && blockIds.includes(item.id) && item.kind === kind);
+      const questionMessage = messages.find((item) => item.id !== undefined && blockIds.includes(item.id) && item.kind === "question");
+      const questionPhaseRaw = (questionMessage?.payload as { phase?: unknown } | null)?.phase;
+      const questionPhase = typeof questionPhaseRaw === "string" ? questionPhaseRaw : undefined;
       const evaluation = attempt ? JSON.parse(attempt.evaluation) as { score: number; comment: string } : null;
       const current = kind === "followup" ? String(selectedMessage?.content ?? "")
         : kind === "evaluation" ? String(evaluation?.comment ?? "") : String(attempt?.standardAnswer ?? "");
@@ -466,7 +469,7 @@ export default [
             })
           : kind === "evaluation"
             ? await agent.optimizeEvaluation({ question: String(attempt.title), rawAnswer: String(attempt.rawAnswer), comment: current, score: Number(evaluation?.score ?? 0), instruction })
-            : await agent.optimizeAnswer({ title: String(attempt.title), rawAnswer: String(attempt.rawAnswer), answer: current, instruction });
+            : await agent.optimizeAnswer({ title: String(attempt.title), rawAnswer: String(attempt.rawAnswer), answer: current, instruction, resumePath: session.resumePath, resumeExcerpt: session.resumeExcerpt, phase: questionPhase });
         return { content, original: current };
       }
       if (String(body.original ?? "") !== current) throw new HttpError(409, "原内容已变化，请重新生成预览");

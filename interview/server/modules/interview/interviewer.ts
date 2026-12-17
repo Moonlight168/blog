@@ -2,6 +2,8 @@ import { readPrompt, renderPrompt } from "../../infra/prompts.ts";
 import { apiUrl } from "../../infra/config/index.ts";
 import { MAX_PROSE_LINES, normalizeAnchor } from "../archive/format.ts";
 import { answerFramework, type AnswerFramework } from "./framework.ts";
+import { factsCatalogText, findProjectFact, readProjectFacts } from "./project-facts.ts";
+import { resumeForPrompt } from "./plan.ts";
 import { friendlyNetworkError, httpStatusHint } from "../../infra/network.ts";
 import type { ServiceConfig } from "../../infra/config/index.ts";
 import type { Focus, Session, SessionWithFocus, TopicSeries } from "../../../shared/types.ts";
@@ -261,6 +263,35 @@ export class InterviewAgent {
     return this.#chat([{ role: "system", content: system }, { role: "user", content: user }], temperature, options);
   }
 
+  /**
+   * 需要时让模型自己决定是否查阅项目事实：先只给项目目录（名字 + 一句话简介）+ 约定 JSON，
+   * 模型想查就返回 {"readProject":"项目名"}，系统注入该项目的「事实速查」段后再让它正式作答；
+   * 不查就一次调用直接返回。一次请求最多查一个项目。
+   */
+  async #jsonWithProjectFacts(system: string, user: string, temperature: number, options: any, resumePath?: string): Promise<any> {
+    const facts = readProjectFacts(resumePath);
+    if (!facts.length) return this.#json(system, user, temperature, options);
+    const withCatalog = `${system}\n\n【可查阅的项目资料】\n如果本题涉及下面某个项目、需要核对其真实模块/技术/数据，请先只返回 JSON：{"readProject":"项目名"}（不要附带其他字段），系统会把该项目的详细事实发给你；不需要或不涉及就直接按要求返回最终 JSON。最多查阅 1 个项目。\n${factsCatalogText(facts)}`;
+    const first = await this.#json(withCatalog, user, temperature, options);
+    const askedToRead = typeof first?.readProject === "string" && !first.title && !first.standardAnswer;
+    if (!askedToRead) return first;
+    const requested = String(first.readProject).trim();
+    const fact = findProjectFact(facts, requested);
+    if (!fact) {
+      return this.#json(
+        `${system}\n\n【项目资料查询】没有找到该项目的资料，请直接按要求返回最终 JSON，不要再请求查阅。`,
+        `${user}\n\n（未找到名为「${requested}」的项目资料）`,
+        temperature, options,
+      );
+    }
+    const userWithFacts = `${user}\n\n【已查阅项目事实 · ${fact.name}】\n${fact.content}\n\n请基于以上事实返回最终 JSON，不要输出 readProject 字段。`;
+    return this.#json(
+      `${system}\n\n【项目资料已提供】请直接按要求返回最终 JSON，不要再请求查阅。`,
+      userWithFacts,
+      temperature, options,
+    );
+  }
+
   /** 模型漏掉框架时，用同一模型只判断这道题；仍无有效结果就如实失败。 */
   async chooseFramework(question: string): Promise<AnswerFramework> {
     if (!question.trim()) throw new Error("题干为空，无法判断答题框架");
@@ -291,7 +322,7 @@ export class InterviewAgent {
     const user = renderPrompt("interview/hr-question#user", { v1: session.jdExcerpt ? renderPrompt("interview/hr-question#user-yes", { v1: session.jdExcerpt.slice(0, 2_000) }) : "", v2: resumeBlock(session), v3: focusBlock(session.nextFocus), v4: askedBlock(session) });
 
     for (let attempt = 1; attempt <= 2; attempt += 1) {
-      const result = await this.#json(system, user + adaptiveInput(session), CREATIVE_TEMPERATURE, { operation: "question_hr", maxTokens: 1_800 });
+      const result = await this.#jsonWithProjectFacts(system, user + adaptiveInput(session), CREATIVE_TEMPERATURE, { operation: "question_hr", maxTokens: 1_800 }, session.resumePath);
       if (session.adaptiveContext && result.followup === false) return null;
       result.followupDepth = session.adaptiveContext?.depth ?? 0;
       result.standardAnswer = result.standardAnswer ?? result.standard_answer;
@@ -398,11 +429,13 @@ export class InterviewAgent {
     // 每次都变的「已问过的题」追加在最末尾，只让尾巴变化。
     const user = renderPrompt("interview/question#user", { v1: full ? "面试方式：完整模拟\n" : jdMode ? renderPrompt("interview/question#user-yes") : renderPrompt("interview/question#user-no", { v1: openMode ? renderPrompt("interview/question#user-no-yes", { v1: session.series }) : renderPrompt("interview/question#user-no-no", { v1: session.series, v2: session.chapterPath }) }), v2: session.mode, v3: jdExcerpt && !(jdMode && session.nextFocus) ? renderPrompt("interview/question#user-yes-2", { v1: jdExcerpt }) : "", v4: resumeBlock(session), v5: focusBlock(session.nextFocus), v6: askedBlock(session) });
 
+    // 八股题（skillFocus）不提供项目资料；项目/看法/HR/通用题把项目目录给模型，由它决定要不要查阅事实
+    const factsResumePath = skillFocus ? undefined : session.resumePath;
     // 出题走高温，偶尔会漏字段（实测漏过 topic）。给它一次补的机会，别让整道题出不来。
     for (let attempt = 1; attempt <= 2; attempt += 1) {
-      const result = await this.#json(system + settingsPrompt(session) + wordingPrompt(session) + "\n" + renderPrompt("interview/framework#system"),
+      const result = await this.#jsonWithProjectFacts(system + settingsPrompt(session) + wordingPrompt(session) + "\n" + renderPrompt("interview/framework#system"),
         user + adaptiveInput(session),
-        CREATIVE_TEMPERATURE, { operation: "question", maxTokens: 1_800 });
+        CREATIVE_TEMPERATURE, { operation: "question", maxTokens: 1_800 }, factsResumePath);
       if (session.adaptiveContext && result.followup === false) return null;
       result.standardAnswer = result.standardAnswer ?? result.standard_answer;
       // 模型不一定保留反引号，代码里统一成最初那版锚点写法
@@ -551,14 +584,23 @@ export class InterviewAgent {
    * 二次优化标准答案：严格按用户这次的提示词改，但仍守住锚点格式与事实边界。
    * 不走归档校验（校验只认格式，不认用户的修改意图），调用方负责最终 normalize。
    */
-  async optimizeAnswer({ title, answer, rawAnswer, instruction }: {
-    title: string; answer: string; rawAnswer?: string; instruction: string;
+  async optimizeAnswer({ title, answer, rawAnswer, instruction, resumePath, resumeExcerpt, phase }: {
+    title: string; answer: string; rawAnswer?: string; instruction: string; resumePath?: string; resumeExcerpt?: string; phase?: string;
   }): Promise<string> {
-    const result = await this.#json(
+    const resume = resumeForPrompt(String(resumeExcerpt ?? ""), phase);
+    const user = renderPrompt("interview/answer-optimize#input", {
+      v1: title,
+      v2: rawAnswer ? renderPrompt("interview/answer-optimize#input-yes", { v1: rawAnswer }) : "",
+      v3: answer,
+      v4: instruction,
+      v5: resume ? `\n候选人简历：\n${resume}\n` : "",
+    });
+    const result = await this.#jsonWithProjectFacts(
       renderPrompt("interview/answer-optimize#system"),
-      renderPrompt("interview/answer-optimize#input", { v1: title, v2: rawAnswer ? renderPrompt("interview/answer-optimize#input-yes", { v1: rawAnswer }) : "", v3: answer, v4: instruction }),
+      user,
       STABLE_TEMPERATURE,
       { operation: "answer_optimize", maxTokens: 2_500 },
+      resumePath,
     );
     return normalizeAnchor(String(result.standardAnswer ?? "").trim()) || answer;
   }

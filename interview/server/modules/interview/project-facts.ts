@@ -1,0 +1,112 @@
+/**
+ * 项目事实底稿：从 private 的「面试准备/项目事实」目录读取各项目的「事实速查」段。
+ * 不直接把底稿塞进 prompt——先把「项目名 + 一句话简介」目录交给模型，由模型自己决定
+ * 是否需要查阅某个项目的详细事实（返回 {"readProject":"项目名"}），再按需注入。
+ *
+ * 路径跟着简历走（<简历所在目录>/面试准备/项目事实），换人只改简历配置，不写死目录名。
+ */
+
+import fs from "node:fs";
+import path from "node:path";
+
+/** 相对简历所在目录的底稿路径 */
+const FACTS_SUBDIR = path.join("面试准备", "项目事实");
+/** 底稿里给答案生成摘取的小节标题（完整文档留给人工复盘） */
+const FACTS_SECTION_HEADING = "## 事实速查（答案生成用）";
+/** 匹配词行：`匹配词：FlowMind、flowmind` */
+const ALIAS_PREFIX = "匹配词：";
+/** 单次注入上限，防止底稿写长了把 prompt 撑爆 */
+const MAX_FACTS_CHARS = 2_400;
+/** 目录里给模型看的一句话简介长度 */
+const BRIEF_MAX_CHARS = 60;
+
+export interface ProjectFact {
+  name: string;
+  aliases: string[];
+  brief: string;
+  content: string;
+}
+
+export function projectFactsDir(resumePath: string): string {
+  return path.join(path.dirname(path.resolve(resumePath)), FACTS_SUBDIR);
+}
+
+/** 取出「事实速查」小节正文（到下一个二级标题为止） */
+function extractFactSection(markdown: string): string {
+  const lines = markdown.split(/\r?\n/);
+  const start = lines.findIndex((line) => line.trim() === FACTS_SECTION_HEADING);
+  if (start < 0) return "";
+  const body: string[] = [];
+  for (let index = start + 1; index < lines.length; index += 1) {
+    if (/^##\s/.test(lines[index])) break;
+    body.push(lines[index]);
+  }
+  return body.join("\n").trim();
+}
+
+function parseAliases(section: string): { aliases: string[]; content: string } {
+  const lines = section.split(/\r?\n/);
+  const aliasIndex = lines.findIndex((line) => line.trim().startsWith(ALIAS_PREFIX));
+  if (aliasIndex < 0) return { aliases: [], content: section };
+  const aliases = lines[aliasIndex]
+    .trim()
+    .slice(ALIAS_PREFIX.length)
+    .split(/[、,，]/u)
+    .map((item) => item.trim())
+    .filter(Boolean);
+  const content = lines.filter((_line, index) => index !== aliasIndex).join("\n").trim();
+  return { aliases, content };
+}
+
+/** 简介取速查段第一条要点，够模型判断是否值得查阅 */
+function briefOf(content: string): string {
+  const firstBullet = content.split(/\r?\n/).map((line) => line.trim()).find((line) => line.startsWith("- "));
+  const text = (firstBullet ? firstBullet.slice(2) : content).replace(/\s+/g, " ").trim();
+  return text.length > BRIEF_MAX_CHARS ? `${text.slice(0, BRIEF_MAX_CHARS)}…` : text;
+}
+
+/** 读某份简历旁边的项目事实底稿；目录不存在或没有速查段时返回空数组（不抛错） */
+export function readProjectFacts(resumePath: string | undefined): ProjectFact[] {
+  if (!resumePath) return [];
+  try {
+    const dir = projectFactsDir(resumePath);
+    if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) return [];
+    const facts: ProjectFact[] = [];
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (!entry.isFile() || !entry.name.endsWith(".md") || entry.name.toLowerCase() === "readme.md") continue;
+      const markdown = fs.readFileSync(path.join(dir, entry.name), "utf8");
+      const { aliases, content } = parseAliases(extractFactSection(markdown));
+      if (!content) continue;
+      const clipped = content.length > MAX_FACTS_CHARS ? `${content.slice(0, MAX_FACTS_CHARS)}…` : content;
+      facts.push({
+        name: entry.name.replace(/\.md$/iu, ""),
+        aliases,
+        brief: briefOf(clipped),
+        content: clipped,
+      });
+    }
+    return facts;
+  } catch {
+    return [];
+  }
+}
+
+/** 按模型请求的项目名（或别名，允许是完整名称的一部分）找回对应底稿 */
+export function findProjectFact(facts: ProjectFact[], requested: string): ProjectFact | null {
+  const wanted = requested.trim().toLowerCase();
+  if (!wanted) return null;
+  for (const fact of facts) {
+    const names = [fact.name, ...fact.aliases].map((name) => name.trim().toLowerCase());
+    if (names.some((name) => name === wanted)) return fact;
+  }
+  for (const fact of facts) {
+    const names = [fact.name, ...fact.aliases].map((name) => name.trim().toLowerCase());
+    if (names.some((name) => name.includes(wanted) || wanted.includes(name))) return fact;
+  }
+  return null;
+}
+
+/** 给模型看的项目目录：只列名字与一句话简介，不泄露正文 */
+export function factsCatalogText(facts: ProjectFact[]): string {
+  return facts.map((fact) => `- ${fact.name}：${fact.brief}`).join("\n");
+}
