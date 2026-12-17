@@ -32,12 +32,12 @@ const FRAMEWORKS: Framework[] = [
   {
     id: "process",
     name: "按步骤讲",
-    fit: "实现题、流程题、「具体怎么做的」",
+    fit: "通用实现题、流程题、「具体怎么做」",
     what: "按实际顺序讲：先做什么、再做什么，关键控制点放中间。",
     template: "我分三步做：先【第一步】，再【第二步】，关键是【控制点】，最后是【结果或兜底】。",
     example:
-      "加锁用一条 SET key value NX PX 30000 完成，避免 setnx 和 expire 分两步；释放用 Lua 先比对 value 再删，防止删掉别人的锁。超时兜底靠看门狗续期。",
-    pitfall: "别只说「用了锁」，要说清加锁和释放各靠什么保证原子。",
+      "先导出这批数据的快照，再按主键分批更新，每批 500 行提交一次；关键是每批记下处理到哪，失败只重跑这一批；最后比对行数和抽样字段，确认没有漏改。",
+    pitfall: "别把顺序讲成流水账，要说清中间那个控制点为什么放在这。",
   },
   {
     id: "star",
@@ -122,8 +122,8 @@ interface TopicSignal {
 
 const TOPIC_SIGNALS: TopicSignal[] = [
   { type: "方案 / 设计", signal: "怎么设计、如何实现、你会怎么做", framework: "问题-方案-取舍" },
-  { type: "实现 / 流程", signal: "具体怎么做、按什么顺序、怎么加锁释放", framework: "按步骤讲" },
-  { type: "项目 / 经历", signal: "做过什么、怎么做的、遇到什么困难", framework: "讲经历（STAR）" },
+  { type: "通用实现 / 流程", signal: "这一步怎么做、按什么顺序、有哪几步", framework: "按步骤讲" },
+  { type: "项目 / 经历", signal: "你在 X 里怎么做的、你负责什么、遇到什么困难", framework: "讲经历（STAR）" },
   { type: "判断 / 原理", signal: "优缺点、选哪个、为什么", framework: "结论先行" },
 ];
 
