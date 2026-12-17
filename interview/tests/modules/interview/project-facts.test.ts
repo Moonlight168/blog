@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { factsCatalogText, findProjectFact, readProjectFacts } from "../../../server/modules/interview/project-facts.ts";
+import { factsCatalogText, findProjectFact, matchProjectFact, readProjectFacts } from "../../../server/modules/interview/project-facts.ts";
 
 function createFactsFixture(): { resumePath: string; cleanup: () => void } {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "project-facts-"));
@@ -57,6 +57,19 @@ test("按模型给出的项目名/别名找回底稿", () => {
     assert.equal(findProjectFact(facts, "PROJ-A")?.name, "项目A", "匹配忽略大小写");
     assert.equal(findProjectFact(facts, "项目A 智能平台")?.name, "项目A", "完整标题也命中");
     assert.equal(findProjectFact(facts, "不存在的项目"), null);
+  } finally {
+    cleanup();
+  }
+});
+
+test("按题目文本强制匹配项目：别名命中，命中词越长越优先", () => {
+  const { resumePath, cleanup } = createFactsFixture();
+  try {
+    const facts = readProjectFacts(resumePath);
+    assert.equal(matchProjectFact(facts, "讲讲你在 proj-a 里怎么做的？")?.name, "项目A");
+    assert.equal(matchProjectFact(facts, "通用词和项目A 同时出现")?.name, "项目A", "完整项目名比泛词更长，优先命中");
+    assert.equal(matchProjectFact(facts, "HashMap 扩容原理？"), null);
+    assert.equal(matchProjectFact(facts, ""), null);
   } finally {
     cleanup();
   }

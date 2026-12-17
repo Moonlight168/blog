@@ -432,7 +432,7 @@ test("二次优化标准答案：按用户要求改，锚点格式保持不变",
   });
 });
 
-test("项目资料由模型自己决定是否查阅：先给目录，模型请求后才注入事实速查", async () => {
+test("项目题必须查项目事实：命中项目直接注入速查段，命中不到才让模型决定查阅", async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "interview-facts-"));
   const resumePath = path.join(root, "临时简历.md");
   const factsDir = path.join(root, "面试准备", "项目事实");
@@ -446,17 +446,22 @@ test("项目资料由模型自己决定是否查阅：先给目录，模型请�
   });
   const finalQuestion = JSON.stringify({ title: "项目A 里怎么加锁？", prompt: "项目A 里怎么加锁？", standardAnswer: ANSWER, topic: "项目经历", framework: "conclusion" });
   try {
-    // 模型不请求查阅：一次调用直接返回，但系统提示词里能看到项目目录（名字 + 简介）
+    // 项目题命中底稿：直接注入事实速查段，不再给「可查阅」入口
     await withStubbedChat(QUESTION_REPLY, async (agent, body) => {
       await agent.generateQuestion({ session: projectSession() });
-      const system = String(body().messages[0].content);
-      assert.match(system, /【可查阅的项目资料】/);
-      assert.match(system, /- 项目A：真实事实：用 Redis 锁/);
-      assert.doesNotMatch(String(body().messages[1].content), /【已查阅项目事实/);
+      assert.doesNotMatch(String(body().messages[0].content), /可查阅的项目资料/);
+      const user = String(body().messages[1].content);
+      assert.match(user, /【项目事实 · 项目A】/);
+      assert.match(user, /真实事实：用 Redis 锁/);
     });
-    // 模型返回 readProject：第二次请求带上的事实速查
+    // 题目文本命中不到项目名时，退回目录让模型自己选
     await withSequence([JSON.stringify({ readProject: "项目A" }), finalQuestion], async (agent) => {
-      const result = await agent.generateQuestion({ session: projectSession() });
+      const session = makeSession({
+        mode: "jd", jdPath: "resume/zhangsan/jobs/AI应用.md", jdExcerpt: "", resumeFocus: "project",
+        resumePath, resumeExcerpt: "简历",
+        nextFocus: { label: "收盘后对账怎么做", anchor: "", phase: "project", section: "项目经历", index: 1, total: 2, round: 1 },
+      });
+      const result = await agent.generateQuestion({ session });
       assert.equal(result.title, "项目A 里怎么加锁？");
       const messages = lastBody().messages;
       assert.match(String(messages[0].content), /【项目资料已提供】/, "第二次请求不再给查阅入口");
@@ -473,11 +478,17 @@ test("项目资料由模型自己决定是否查阅：先给目录，模型请�
       await agent.generateQuestion({ session });
       assert.doesNotMatch(String(body().messages[0].content), /可查阅的项目资料/);
     });
-    // 优化答案同样由模型决定是否查阅
+    // 优化项目题也强制注入；没有 phase 的优化仍由模型决定是否查阅
+    await withStubbedChat({ standardAnswer: "**锚点**：`锁`\n1. **锁**：Redis" }, async (agent, body) => {
+      const content = await agent.optimizeAnswer({ title: "项目A 里怎么加锁？", answer: "旧答案", instruction: "更精简", resumePath, phase: "project" });
+      assert.doesNotMatch(String(body().messages[0].content), /可查阅的项目资料/);
+      assert.match(String(body().messages[1].content), /【项目事实 · 项目A】/);
+      assert.match(String(body().messages[1].content), /真实事实：用 Redis 锁/);
+      assert.equal(content, "**锚点**：`锁`\n1. **锁**：Redis");
+    });
     await withSequence([JSON.stringify({ readProject: "项目A" }), JSON.stringify({ standardAnswer: "**锚点**：`锁`\n1. **锁**：Redis" })], async (agent) => {
       const content = await agent.optimizeAnswer({ title: "项目A 里怎么加锁？", answer: "旧答案", instruction: "更精简", resumePath });
       assert.match(String(lastBody().messages[1].content), /【已查阅项目事实 · 项目A】/);
-      assert.match(String(lastBody().messages[1].content), /真实事实：用 Redis 锁/);
       assert.equal(content, "**锚点**：`锁`\n1. **锁**：Redis");
     });
   } finally {

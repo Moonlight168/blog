@@ -106,6 +106,24 @@ export function findProjectFact(facts: ProjectFact[], requested: string): Projec
   return null;
 }
 
+/** 按文本命中项目（项目题强制注入用）：别名或项目名出现在文本中即命中，命中词越长越优先 */
+export function matchProjectFact(facts: ProjectFact[], text: string): ProjectFact | null {
+  const haystack = text.toLowerCase();
+  if (!haystack.trim()) return null;
+  let best: ProjectFact | null = null;
+  let bestScore = 0;
+  for (const fact of facts) {
+    for (const needle of [fact.name, ...fact.aliases]) {
+      const trimmed = needle.trim().toLowerCase();
+      if (trimmed.length > bestScore && haystack.includes(trimmed)) {
+        best = fact;
+        bestScore = trimmed.length;
+      }
+    }
+  }
+  return best;
+}
+
 /** 给模型看的项目目录：只列名字与一句话简介，不泄露正文 */
 export function factsCatalogText(facts: ProjectFact[]): string {
   return facts.map((fact) => `- ${fact.name}：${fact.brief}`).join("\n");
