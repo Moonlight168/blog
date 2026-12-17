@@ -228,6 +228,27 @@ test("面试结束后不能再点下一题，接口直接拒绝", async (t) => {
   assert.match(await response.text(), /已结束/);
 });
 
+test("当前题没回答也没看答案时，不带跳过标记的「下一题」直接拒绝", async (t) => {
+  DatabaseSync.statement = (sql) => {
+    if (sql.startsWith("SELECT * FROM sessions")) return { get: () => ({
+      id: "skip-guard-test", status: "active", started_at: new Date().toISOString(),
+      duration_minutes: 30, paused_ms: 0, settings: JSON.stringify({ full: false }),
+    }) };
+    if (sql.includes("FROM messages")) return { all: () => [
+      { kind: "question", content: "悬着的题", payload: null },
+    ] };
+    throw new Error(`未预期的查询：${sql}`);
+  };
+  const base = await serveRoutes(t, routes);
+  const response = await fetch(base + API.interviewMessages("skip-guard-test"), {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ action: "next" }),
+  });
+  assert.equal(response.status, 409);
+  assert.match(await response.text(), /跳过/);
+});
+
 test("完整模拟仅在结束后公开评分和答案，暂停也不会泄露", async (t) => {
   let status = "active";
   DatabaseSync.statement = (sql) => {

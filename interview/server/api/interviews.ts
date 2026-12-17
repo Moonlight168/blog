@@ -28,6 +28,15 @@ function requireSession(id: string) {
   return session;
 }
 
+/** 从尾往前找当前题：先碰到 question 说明它还悬着（没作答也没看答案），先碰到点评/答案说明已消费 */
+function currentQuestionUntouched(messages: Array<{ kind: string }>): boolean {
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    if (messages[index].kind === "answer" || messages[index].kind === "evaluation") return false;
+    if (messages[index].kind === "question") return true;
+  }
+  return false;
+}
+
 function visibleSession(session: ReturnType<typeof requireSession>) {
   if (!session.settings?.full || session.status === "completed") return session;
   const currentQuestion = session.currentQuestion && { ...session.currentQuestion, standardAnswer: "" };
@@ -279,6 +288,12 @@ export default [
         const action = ["next", "end", "reveal"].includes(body.action) ? body.action : null;
         const content = String(body.content ?? "").trim();
         if (!action && !content) throw new HttpError(400, "消息不能为空");
+        // 当前题还没被消费时，「下一题」必须来自跳过确认弹窗（带 skip 标记）：
+        // 没有这道闸，断连补显不及时或任何自动触发都会连着跳题，一次蹦出两道题（实测发生过）。
+        const untouched = action === "next" && currentQuestionUntouched(messagesFor(session.id));
+        const skipRequested = body.skip === true;
+        console.log(JSON.stringify({ event: "interview_message", session: id, action, skip: skipRequested, untouched }));
+        if (untouched && !skipRequested) throw new HttpError(409, "当前题还没有回答，也未查看答案；要跳过请在弹窗里确认");
 
         // 只有「下一题」会出题；出题前把已问过的题和本轮考点挂到 session 上供提示词使用
         if (action === "reveal" && session.settings?.full && session.status !== "completed") throw new HttpError(409, "完整面试结束后查看答案");

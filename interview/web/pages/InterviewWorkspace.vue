@@ -961,13 +961,13 @@ async function act(action: "next" | "end" | "reveal") {
   return executeAction(action);
 }
 
-/** 确认跳过后真正执行切题 */
+/** 确认跳过后真正执行切题：带 skip 标记，服务端才会放行未消费题的切题请求 */
 async function confirmSkip() {
   skipConfirmOpen.value = false;
-  return executeAction("next");
+  return executeAction("next", { skip: true });
 }
 
-async function executeAction(action: "next" | "end" | "reveal") {
+async function executeAction(action: "next" | "end" | "reveal", extra: Record<string, unknown> = {}) {
   // 切题时先收掉还在跑的语音：否则迟到的识别/转写结果会写进下一题的输入框，
   // 看起来像一串杂音，还会把输入框撑高
   if (holdingVoice.value || mediaRecorder || voiceActive || transcribing.value || pendingVoiceAudio.value) cancelCapture();
@@ -976,7 +976,7 @@ async function executeAction(action: "next" | "end" | "reveal") {
   if (action === "next") draft.value = "";
   pendingAction.value = action;
   try {
-    return await submit({ action });
+    return await submit({ action, ...extra });
   } finally {
     pendingAction.value = "";
   }

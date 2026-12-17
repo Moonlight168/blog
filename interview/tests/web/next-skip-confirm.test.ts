@@ -64,12 +64,12 @@ test("点评还在流式生成（pending）时不算已处理，仍然先确认"
   assert.deepEqual(page.calls, []);
 });
 
-test("确认跳过后才真正发出出题请求", async () => {
+test("确认跳过后才真正发出出题请求，并带 skip 标记", async () => {
   const page = build([{ kind: "question" }]);
   await page.act("next");
   assert.deepEqual(page.calls, []);
   await page.confirmSkip();
-  assert.deepEqual(page.calls, [{ action: "next" }]);
+  assert.deepEqual(page.calls, [{ action: "next", skip: true }]);
   assert.equal(page.skipConfirmOpen.value, false);
 });
 
