@@ -2,7 +2,14 @@ name: Deploy VuePress Site to GitHub Pages
 
 on:
   push:
-    branches: main  # 监听源码分支
+    branches: [main]
+    paths:
+      - 'src/**'  # VuePress 内容、主题和静态资源
+      - '!src/private/**'  # 不部署本地私有工具
+      - 'package.json'
+      - 'package-lock.json'
+      - '.npmrc'
+      - '.github/workflows/gh-pages-deploy.yml'
 
 permissions:
   contents: read
