@@ -32,9 +32,9 @@ const FRAMEWORKS: Framework[] = [
   {
     id: "process",
     name: "按步骤讲",
-    fit: "通用实现题、流程题、「具体怎么做」",
-    what: "按实际顺序讲：先做什么、再做什么，关键控制点放中间。",
-    template: "我分三步做：先【第一步】，再【第二步】，关键是【控制点】，最后是【结果或兜底】。",
+    fit: "问「它怎么实现、分哪几步」的通用实现或流程题",
+    what: "讲机制本身：第一句给整体链路，再依次说每步和关键控制点，全程说「它」。",
+    template: "整体分【N】步：第一，【做什么】；第二，【做什么】。关键是【控制点】，最后【结果或兜底】。",
     example:
       "先导出这批数据的快照，再按主键分批更新，每批 500 行提交一次；关键是每批记下处理到哪，失败只重跑这一批；最后比对行数和抽样字段，确认没有漏改。",
     pitfall: "别把顺序讲成流水账，要说清中间那个控制点为什么放在这。",
@@ -42,8 +42,8 @@ const FRAMEWORKS: Framework[] = [
   {
     id: "star",
     name: "讲经历（STAR）",
-    fit: "项目经历、行为面、「你做过什么」",
-    what: "S 背景、T 任务、A 动作、R 结果，亮点在 A：为什么这么做。",
+    fit: "问「你做过什么、你负责哪块、结果如何」的经历题",
+    what: "讲你做过的一件事：第一句交代场景和你的角色，再说你的判断与动作，最后落到结果，全程说「我」。",
     template: "S 背景【一句话】→ T 任务【你负责哪块、约束】→ A 动作【为什么选这个实现、排除了什么】→ R 结果【可验证的变化】。",
     example:
       "S 客户资料导入靠人工整理 Excel，单次 20 分钟。T 我负责做成批量任务。A 没直接加线程池——失败重跑会重复写库，所以按批写、每批记 offset，失败行单独回滚，重试只补失败批。R 单次降到 2 分钟，出错能定位到具体行。",
@@ -122,8 +122,8 @@ interface TopicSignal {
 
 const TOPIC_SIGNALS: TopicSignal[] = [
   { type: "方案 / 设计", signal: "怎么设计、如何实现、你会怎么做", framework: "问题-方案-取舍" },
-  { type: "通用实现 / 流程", signal: "这一步怎么做、按什么顺序、有哪几步", framework: "按步骤讲" },
-  { type: "项目 / 经历", signal: "你在 X 里怎么做的、你负责什么、遇到什么困难", framework: "讲经历（STAR）" },
+  { type: "通用实现 / 流程", signal: "它怎么实现、分哪几步、怎么保证", framework: "按步骤讲" },
+  { type: "项目 / 经历", signal: "你在项目里怎么做的、你负责什么、结果如何", framework: "讲经历（STAR）" },
   { type: "判断 / 原理", signal: "优缺点、选哪个、为什么", framework: "结论先行" },
 ];
 
@@ -287,6 +287,7 @@ const JUMP_ITEMS = [
           {{ framework.name }}
         </button>
       </div>
+      <p class="tips-quote">问「它怎么做」用按步骤讲，讲的是机制；问「你怎么做」用讲经历，讲的是你的判断和结果。两套别混着用。</p>
       <article class="tips-frame-body">
         <p class="tips-fit">适用：{{ frameworkOf(activeFramework).fit }}</p>
         <p class="tips-label">是什么</p>
