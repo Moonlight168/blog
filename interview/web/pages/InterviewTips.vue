@@ -6,7 +6,7 @@ import { ref } from "vue";
  * 页面按一条链路排：救场 → 选框架 → 开口 → 展开 → 对照 → 练习，每节结尾接下一节的动作。
  */
 
-type FrameworkId = "conclusion" | "star" | "tradeoff";
+type FrameworkId = "conclusion" | "process" | "star" | "tradeoff";
 
 interface Framework {
   id: FrameworkId;
@@ -28,6 +28,16 @@ const FRAMEWORKS: Framework[] = [
     example:
       "缓存和一致性是矛盾的两头。我选先更新数据库再删缓存，因为实现简单、出错概率低；代价是可能短暂脏读，所以给缓存加过期时间兜底。",
     pitfall: "只讲方案不讲代价，一定会被追问。",
+  },
+  {
+    id: "process",
+    name: "按步骤讲",
+    fit: "实现题、流程题、「具体怎么做的」",
+    what: "按实际顺序讲：先做什么、再做什么，关键控制点放中间。",
+    template: "我分三步做：先【第一步】，再【第二步】，关键是【控制点】，最后是【结果或兜底】。",
+    example:
+      "加锁用一条 SET key value NX PX 30000 完成，避免 setnx 和 expire 分两步；释放用 Lua 先比对 value 再删，防止删掉别人的锁。超时兜底靠看门狗续期。",
+    pitfall: "别只说「用了锁」，要说清加锁和释放各靠什么保证原子。",
   },
   {
     id: "star",
@@ -112,6 +122,7 @@ interface TopicSignal {
 
 const TOPIC_SIGNALS: TopicSignal[] = [
   { type: "方案 / 设计", signal: "怎么设计、如何实现、你会怎么做", framework: "问题-方案-取舍" },
+  { type: "实现 / 流程", signal: "具体怎么做、按什么顺序、怎么加锁释放", framework: "按步骤讲" },
   { type: "项目 / 经历", signal: "做过什么、怎么做的、遇到什么困难", framework: "讲经历（STAR）" },
   { type: "判断 / 原理", signal: "优缺点、选哪个、为什么", framework: "结论先行" },
 ];
