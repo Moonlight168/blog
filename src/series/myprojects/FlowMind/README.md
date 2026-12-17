@@ -258,9 +258,10 @@ poetry run uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 
 ## 🌐 在线体验
 
-演示地址：https://codebyggbond.dpdns.org/series/myprojects/FlowMind/
+- [在线演示：AI 表单设计](https://flowmind.dpdns.org/process/form?demo=ai-form)。登录页已预填演示账号，点击「登录」后会打开表单设计器和请假示例。
+- [不登录看截图：表单与 BPMN 审批流程模型](https://github.com/Moonlight168/flowmind#演示图)。
 
-测试账号：admin/123456
+演示站使用共享示例数据，请勿输入真实个人信息或业务资料。
 
 ---
 
