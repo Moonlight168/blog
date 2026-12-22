@@ -80,7 +80,16 @@ test("HTTP 暂停后继续恢复 active，并扣除暂停时间", async (t) => {
   assert.ok(Number(resumeBody.session.pausedMs) >= 5_000);
 });
 
-test("暂停时可切题或查看未作答题的答案，成功后恢复计时", async (t) => {
+test("暂停时可发送、切题或查看未作答题的答案，成功后恢复计时", async (t) => {
+  const { piAgent } = await import("../../server/context.ts");
+  const originalRun = piAgent.run;
+  let failReply = false;
+  piAgent.run = async ({ session }) => {
+    assert.equal(session.status, "active");
+    if (failReply) throw new Error("模型处理失败");
+    return { action: "followup", reply: "追问回应" };
+  };
+  t.after(() => { piAgent.run = originalRun; });
   const pausedAt = new Date(Date.now() - 5_000).toISOString();
   const initial = {
     id: "paused-actions", status: "paused", mode: "written", chapter_path: "",
@@ -114,7 +123,7 @@ test("暂停时可切题或查看未作答题的答案，成功后恢复计时",
   for (const [body, error] of [
     [{ action: "next" }, /跳过/],
     [{ action: "reveal", questionMessageId: 6 }, /题目已更新/],
-    [{ content: "普通回答" }, /已暂停/],
+    [{ content: "普通回答", questionMessageId: 6 }, /题目已更新/],
   ] as const) {
     const response = await post(body);
     assert.equal(response.status, 409);
@@ -139,11 +148,24 @@ test("暂停时可切题或查看未作答题的答案，成功后恢复计时",
     assert.ok(Number(payload.session.pausedMs) >= 6_000);
     assert.equal(payload.session.currentQuestion?.title, body.action === "next" ? "第二题？" : "第一题？");
   }
-  assert.deepEqual(writes, ["question", "question", "answer"]);
+  row = { ...initial };
+  failReply = true;
+  const failure = await post({ content: "这题是什么意思？" });
+  assert.equal(failure.status, 502);
+  assert.equal(row.status, "paused");
+
+  failReply = false;
+  const sent = await post({ content: "这题是什么意思？" });
+  const sentPayload = await sent.json() as { session: Session };
+  assert.equal(sent.status, 200, JSON.stringify(sentPayload));
+  assert.equal(row.status, "active");
+  assert.equal(sentPayload.session.pausedAt, null);
+  assert.ok(Number(sentPayload.session.pausedMs) >= 6_000);
+  assert.deepEqual(writes, ["question", "question", "answer", "text", "followup"]);
   assert.equal(revealCount, 1);
 });
 
-test("暂停中的会话可以直接结束，普通消息仍需先继续", async (t) => {
+test("暂停中的会话可以直接结束并扣除暂停时间", async (t) => {
   const { agent } = await import("../../server/context.ts");
   const originalSummarize = agent.summarize;
   agent.summarize = async () => "本场总评";
@@ -175,10 +197,6 @@ test("暂停中的会话可以直接结束，普通消息仍需先继续", async
   const post = (body: Record<string, unknown>) => fetch(base + API.interviewMessages("paused-end"), {
     method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
   });
-
-  const blocked = await post({ content: "暂停中作答" });
-  assert.equal(blocked.status, 409);
-  assert.match(await blocked.text(), /已暂停/);
 
   const response = await post({ action: "end" });
   const text = await response.text();

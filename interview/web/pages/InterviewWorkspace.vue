@@ -362,7 +362,7 @@ function onKeydown(event: KeyboardEvent) {
  * 而第一次语音输入后 v-model 回写会把光标停在文末，于是第二次长按被守卫挡掉、再也按不出语音。
  */
 function onSpaceDown(event: KeyboardEvent) {
-  if (event.code !== "Space" || event.isComposing) return;
+  if (paused.value || event.code !== "Space" || event.isComposing) return;
   // 长按产生的重复事件：已接管就必须在这里 preventDefault，不能先 return 再补
   if (event.repeat) {
     if (spaceHeld) event.preventDefault();
@@ -920,6 +920,7 @@ async function stopGenerating() {
 async function submit(body: Record<string, unknown>, restoreDraft?: () => void) {
   if (!session.value || sending.value) return false;
   sending.value = true;
+  if (session.value.status === "paused" && body.action !== "end") resumeActionAt.value = Date.now();
   stopRequested.value = false;
   let streamedText = "";
   // 失败恢复时要判断「服务端有没有写下这一轮」，所以发之前先记住当前最后一条消息
@@ -994,14 +995,20 @@ async function submit(body: Record<string, unknown>, restoreDraft?: () => void) 
     if (!saved) restoreDraft?.();
     return false;
   }
-  finally { document.removeEventListener("visibilitychange", watchVisibility); sending.value = false; aiStage.value = ""; activeRequest.value = null; }
+  finally {
+    document.removeEventListener("visibilitychange", watchVisibility);
+    resumeActionAt.value = null;
+    sending.value = false;
+    aiStage.value = "";
+    activeRequest.value = null;
+  }
 }
 
 async function send(value = draft.value) {
-  if (sending.value) return;
+  if (sending.value || pausing.value) return;
   const content = value.trim();
   if (!content) return;
-  const command = active.value ? interviewCommand(content) : null;
+  const command = active.value || paused.value ? interviewCommand(content) : null;
   if (command === "next") return act("next");
   if (command === "end") { endConfirmOpen.value = true; return; }
   const previous = draft.value;
@@ -1047,14 +1054,12 @@ async function executeAction(action: "next" | "end" | "reveal", extra: Record<st
   holdingVoice.value = false;
   holdCancelArmed.value = false;
   const previousDraft = draft.value;
-  if (session.value?.status === "paused" && (action === "next" || action === "reveal")) resumeActionAt.value = Date.now();
   pendingAction.value = action;
   try {
     const done = await submit({ action, ...extra });
     if (done && action === "next" && draft.value === previousDraft) draft.value = "";
     return done;
   } finally {
-    resumeActionAt.value = null;
     pendingAction.value = "";
   }
 }
@@ -1373,10 +1378,10 @@ onBeforeUnmount(() => {
       </div>
       <div class="composer" :class="{ disabled: !session }">
         <div class="composer-input">
-          <n-input ref="draftInput" v-model:value="draft" type="textarea" :autosize="{ minRows: 1, maxRows: 6 }" :disabled="!session || paused" :placeholder="finished ? '面试已结束，可以继续追问（长按可语音输入）' : '输入你的回答，或直接追问（长按可语音输入）'"
+          <n-input ref="draftInput" v-model:value="draft" type="textarea" :autosize="{ minRows: 1, maxRows: 6 }" :disabled="!session" :placeholder="finished ? '面试已结束，可以继续追问（长按可语音输入）' : paused ? '输入回答或追问，发送后继续计时' : '输入你的回答，或直接追问（长按可语音输入）'"
             @keydown="onKeydown" @keyup="onSpaceUp" @blur="releaseSpace" />
           <!-- 手机端长按说话、轻点回到键盘；桌面端被 CSS 隐藏 -->
-          <div class="voice-hold-layer" :class="{ active: holdingVoice, transcribing, cancel: holdCancelArmed }"
+          <div v-if="!paused" class="voice-hold-layer" :class="{ active: holdingVoice, transcribing, cancel: holdCancelArmed }"
             @pointerdown.prevent="onHoldStart" @pointermove="onHoldMove" @pointerup.prevent="onHoldEnd" @pointercancel="onHoldEnd" @contextmenu.prevent>
             <span v-if="holdingVoice">{{ holdCancelArmed ? "松开 取消" : "松开 结束" }}</span>
             <span v-else-if="transcribing">转写中…</span>
@@ -1397,7 +1402,7 @@ onBeforeUnmount(() => {
             <n-button v-if="!session?.settings?.full" :class="{ 'btn-loading': pendingAction === 'reveal' }" :disabled="(!active && !paused) || sending || pausing || session?.currentQuestionState !== 'unanswered'" :loading="pendingAction === 'reveal'" @click="act('reveal')">查看答案</n-button>
             <n-button :class="{ 'btn-loading': pendingAction === 'next' }" :disabled="(!active && !paused) || sending || pausing" :loading="pendingAction === 'next'" @click="act('next')">下一题</n-button>
             <n-button v-if="activeRequest" type="warning" :disabled="activeRequest.controller.signal.aborted" @click="stopGenerating">停止</n-button>
-            <n-button v-else type="primary" :class="{ 'btn-loading': pendingAction === 'send' }" :disabled="!session || paused || !draft.trim() || pausing" :loading="pendingAction === 'send'" @click="send()">发送</n-button>
+            <n-button v-else type="primary" :class="{ 'btn-loading': pendingAction === 'send' }" :disabled="!session || sending || !draft.trim() || pausing" :loading="pendingAction === 'send'" @click="send()">发送</n-button>
           </div>
         </div>
       </div>

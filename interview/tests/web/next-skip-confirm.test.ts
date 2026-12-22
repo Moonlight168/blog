@@ -12,15 +12,12 @@ function build(state: string, { mode = "interview", full = false, nextSucceeds =
   const skipConfirmOpen = { value: false };
   const draft = { value: "未发送的草稿" };
   const calls: unknown[] = [];
-  const resumeActionAt = { value: null as number | null };
-  const resumeTimes: Array<number | null> = [];
   const deps: Record<string, unknown> = {
     session: { value: { mode, status, settings: { full }, currentQuestionState: state } },
     messages: { value: [{ kind: "question", id: 7 }] },
     skipQuestionMessageId: undefined,
     skipConfirmOpen,
     pendingAction: { value: "" },
-    resumeActionAt,
     draft,
     holdingVoice: { value: false },
     holdCancelArmed: { value: false },
@@ -29,12 +26,12 @@ function build(state: string, { mode = "interview", full = false, nextSucceeds =
     transcribing: { value: false },
     pendingVoiceAudio: { value: null },
     cancelCapture: () => {},
-    submit: async (body: unknown) => { calls.push(body); resumeTimes.push(resumeActionAt.value); return nextSucceeds; },
+    submit: async (body: unknown) => { calls.push(body); return nextSucceeds; },
   };
   const names = Object.keys(deps);
   const code = ts.transpileModule(`${GUARD}\nreturn { act, confirmSkip };`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
   const fns = new Function(...names, code)(...names.map((name) => deps[name])) as { act: (action: string) => Promise<unknown>; confirmSkip: () => Promise<unknown> };
-  return { act: fns.act, confirmSkip: fns.confirmSkip, skipConfirmOpen, calls, draft, resumeActionAt, resumeTimes };
+  return { act: fns.act, confirmSkip: fns.confirmSkip, skipConfirmOpen, calls, draft };
 }
 
 test("当前题没作答也没看答案时，点「下一题」只弹确认，不直接出题", async () => {
@@ -77,17 +74,11 @@ test("编码面试也能确认跳过，切题失败时保留草稿", async () =>
   assert.equal(page.draft.value, "未发送的草稿");
 });
 
-test("暂停时确认跳过或查看答案才启动计时，失败后清除临时计时", async () => {
-  const next = build("unanswered", { status: "paused", nextSucceeds: false });
+test("暂停时仍要先确认跳过才发送切题请求", async () => {
+  const next = build("unanswered", { status: "paused" });
   await next.act("next");
   assert.equal(next.skipConfirmOpen.value, true);
-  assert.equal(next.resumeActionAt.value, null);
+  assert.deepEqual(next.calls, []);
   await next.confirmSkip();
-  assert.equal(typeof next.resumeTimes[0], "number");
-  assert.equal(next.resumeActionAt.value, null);
-
-  const reveal = build("unanswered", { status: "paused" });
-  await reveal.act("reveal");
-  assert.deepEqual(reveal.calls, [{ action: "reveal" }]);
-  assert.equal(typeof reveal.resumeTimes[0], "number");
+  assert.deepEqual(next.calls, [{ action: "next", skip: true, questionMessageId: 7 }]);
 });

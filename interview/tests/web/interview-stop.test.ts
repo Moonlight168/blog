@@ -38,7 +38,7 @@ test("取消发送恢复旧草稿，但不覆盖等待期间输入的新草稿",
     const draft = { value: "原消息" };
     const submit = async (_body: unknown, restore: () => void) => { draft.value = newDraft; restore(); };
     const pendingAction = { value: "" };
-    const send = new Function("draft", "sending", "submit", "pendingAction", "session", "active", "interviewCommand", `${code}; return send;`)(draft, { value: false }, submit, pendingAction, { value: null }, { value: true }, () => null);
+    const send = new Function("draft", "sending", "pausing", "submit", "pendingAction", "session", "active", "paused", "interviewCommand", `${code}; return send;`)(draft, { value: false }, { value: false }, submit, pendingAction, { value: null }, { value: true }, { value: false }, () => null);
     await send();
     assert.equal(draft.value, newDraft || "原消息");
   }
@@ -74,7 +74,7 @@ test("发送期间主按钮显示停止，空草稿不影响停止入口", async
   }
 });
 
-test("暂停时可结束或切题，只有未作答未查看的题可以查看答案", async () => {
+test("暂停时可发送消息或切题，只有未作答未查看的题可以查看答案", async () => {
   const source = fs.readFileSync(new URL("../../web/pages/InterviewWorkspace.vue", import.meta.url), "utf8");
   const toolbar = source.match(/<div class="composer-actions">[\s\S]*?<\/div>/)?.[0];
   assert.ok(toolbar);
@@ -84,7 +84,7 @@ test("暂停时可结束或切题，只有未作答未查看的题可以查看�
       render,
       setup: () => ({
         activeRequest: null, aiStage: "", pendingAction: "", session: { id: "s1", settings: {}, currentQuestionState },
-        finished: false, sending: false, pausing: false, paused: true, active: false, draft: "",
+        finished: false, sending: false, pausing: false, paused: true, active: false, draft: "准备发送",
         togglePause() {}, act() {}, send() {}, endConfirmOpen: false,
       }),
     });
@@ -95,7 +95,7 @@ test("暂停时可结束或切题，只有未作答未查看的题可以查看�
     const html = await renderToString(app);
     assert.match(html, /<button(?![^>]*disabled)[^>]*>结束<\/button>/);
     assert.match(html, /<button(?![^>]*disabled)[^>]*>下一题<\/button>/);
-    assert.match(html, /<button[^>]*disabled[^>]*>发送<\/button>/);
+    assert.match(html, /<button(?![^>]*disabled)[^>]*>发送<\/button>/);
     const reveal = html.match(/<button[^>]*>查看答案<\/button>/)?.[0];
     assert.ok(reveal);
     assert.equal(reveal.includes("disabled"), currentQuestionState !== "unanswered");

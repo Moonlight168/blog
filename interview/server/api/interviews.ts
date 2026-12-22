@@ -280,12 +280,9 @@ export default [
 
       let streamResponse = body.stream === true;
       try {
-        const resumesOnAction = session.status === "paused" && (body.action === "next" || body.action === "reveal");
-        if (session.status === "paused" && !resumesOnAction && body.action !== "end") {
-          throw new HttpError(409, "面试已暂停，请先点「继续」");
-        }
+        const inProgress = session.status === "active" || session.status === "paused";
         // 结束后不能再出题或收尾，但可以继续追问（答疑不评分、不归档）
-        if (!["active", "paused"].includes(session.status) && body.action) throw new HttpError(409, "面试已结束");
+        if (!inProgress && body.action) throw new HttpError(409, "面试已结束");
 
         // 客户端断开（手机切后台、锁屏）不再中断这一轮：模型继续跑完并落库，
         // 前端回到前台拉一次记录就能补上点评与答案。真正的「停止生成」走 /cancel。
@@ -299,12 +296,12 @@ export default [
         // 界面上「下一题」「结束」「查看答案」是按钮，直接指定动作，不经模型判断
         const content = String(body.content ?? "").trim();
         const action = ["next", "end", "reveal"].includes(body.action) ? body.action
-          : session.status === "active" ? interviewCommand(content) : null;
+          : inProgress ? interviewCommand(content) : null;
         if (!action && !content) throw new HttpError(400, "消息不能为空");
         const messages = messagesFor(session.id);
         session.currentQuestionState = currentQuestionState(messages);
         const questionMessageId = messages.findLast((message) => message.kind === "question")?.id;
-        const mustIdentifyQuestion = action === "reveal" || (session.status === "active" && action === null);
+        const mustIdentifyQuestion = action === "reveal" || (inProgress && action === null);
         if (action !== "end" && (mustIdentifyQuestion || body.questionMessageId !== undefined)
           && questionMessageId !== body.questionMessageId) {
           throw new HttpError(409, body.questionMessageId === undefined
@@ -321,7 +318,7 @@ export default [
           throw new HttpError(409, "本题已经作答或查看过答案");
         }
         if (action === "end"
-          && ["active", "paused"].includes(session.status)
+          && inProgress
           && !messages.some((message) => ["answer", "followup", "evaluation"].includes(message.kind))) {
           await discardSavedSession(session.id);
           const payload = { session: { ...session, status: "completed", endedAt: new Date().toISOString(), pausedAt: null }, messages: [], discarded: true };
@@ -332,8 +329,9 @@ export default [
         const prepareNext = (allowAdaptive: boolean) => prepareGeneration(session, 1, allowAdaptive);
         const askedQuestionCount = messages.filter((message) =>
           message.kind === "question" && !(message.payload as { followup?: unknown } | null)?.followup).length;
-        // 从动作被接受时恢复计时，状态与新消息一起写入。动作失败时数据库仍保持暂停。
-        if (resumesOnAction) Object.assign(session, resumeTiming(session, Date.now()));
+        // 动作或消息通过校验后开始计时。状态与本轮消息一同写入，失败仍保持暂停。
+        const resumesOnTurn = session.status === "paused" && action !== "end";
+        if (resumesOnTurn) Object.assign(session, resumeTiming(session, Date.now()));
         const result = action === "reveal"
             ? revealAnswer({ session, db })
             : session.status === "completed"
@@ -347,7 +345,7 @@ export default [
 
         try {
           requestController.signal.throwIfAborted();
-          if (resumesOnAction && result.session.status === "active") result.session.lastActiveAt = new Date().toISOString();
+          if (resumesOnTurn && result.session.status === "active") result.session.lastActiveAt = new Date().toISOString();
           persistTurn(result.session, action ? null : content, result.messages);
         } catch (error) {
           await result.rollbackAnswer?.();

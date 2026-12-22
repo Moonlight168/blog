@@ -26,6 +26,7 @@ function baseDeps(messages: { value: unknown[] }, apiStream: unknown) {
     session: { value: { id: "s1", status: "active" } },
     messages,
     sending: { value: false },
+    resumeActionAt: { value: null as number | null },
     stopRequested: { value: false },
     aiStage: { value: "" },
     activeRequest: { value: null },
@@ -70,6 +71,20 @@ test("请求失败时自己的消息留在对话里，草稿还给用户重发",
   // 服务端很可能已经存下这条回答，删掉就会「聊天里没有、AI 上下文里却有」
   assert.equal(messages.value.length, 1, "只收掉 AI 的临时气泡");
   assert.equal(messages.value[0]?.pending, false, "失败后不留转圈状态");
+  assert.equal(restored, true);
+});
+
+test("暂停中发送时立即开始计时，失败后恢复暂停和草稿", async () => {
+  const deps = baseDeps({ value: [] }, async () => {
+    assert.equal(typeof deps.resumeActionAt.value, "number");
+    throw new Error("模型超时");
+  });
+  deps.session.value.status = "paused";
+  const submit = loadSubmit()(deps);
+  let restored = false;
+  assert.equal(await submit({ content: "我的回答" }, () => { restored = true; }), false);
+  assert.equal(deps.session.value.status, "paused");
+  assert.equal(deps.resumeActionAt.value, null);
   assert.equal(restored, true);
 });
 
