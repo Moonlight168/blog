@@ -257,6 +257,18 @@ main { height: calc(100vh - 72px); }
 .si-body { height: 100%; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 14px; }
 /* 上下分栏时中间多一条 14px 的分隔条，栏间距收窄一点免得空太多 */
 .si-body.stacked { gap: 8px; }
+.selfintro.si-compact { grid-template-rows: auto auto auto minmax(17rem, 1fr) auto; overflow-y: auto; }
+.si-pane-switch { display: flex; gap: 8px; margin-bottom: 12px; }
+.si-compact > .n-spin-container { grid-row: 4; }
+.si-compact > .si-path { grid-row: 5; }
+.si-body.si-single-pane { grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
+.si-single-pane .si-preview { max-height: none; font-size: 14px; overflow-wrap: anywhere; }
+.si-single-pane .si-editor { font-size: 16px; }
+@media (max-width: 850px), (max-height: 600px) {
+  .intro-scroll-card { max-height: calc(100dvh - 16px); overflow: hidden; }
+  .intro-scroll-card > .n-card__content { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+  .intro-dialog-preview { max-height: none; min-width: 0; padding: 8px 0; overflow: visible; overflow-wrap: anywhere; }
+}
 /* 上下分栏的分隔条：自己实现而不是靠 NSplit，因为后者只监听鼠标事件，手机上拖不动 */
 .split-bar { position: relative; height: 14px; cursor: row-resize; touch-action: none; }
 .split-bar::before { content: ""; position: absolute; left: 50%; top: 50%; width: 46px; height: 4px; border-radius: 999px; background: #d9d5c9; transform: translate(-50%, -50%); transition: background-color .15s ease; }
@@ -538,8 +550,6 @@ main { height: calc(100vh - 72px); height: calc(100dvh - 72px); }
   .chat-panel { order: 1; flex: none; height: 100%; min-height: 0; }
   .config-panel { order: 2; flex: none; max-height: none; padding: 18px 14px 28px; border-right: 0; border-top: 1px solid #ddd9cc; border-bottom: 0; }
 
-  /* 自我介绍：预览与对话按 2:1 分高度 */
-  .si-body { grid-template-rows: minmax(0, 2fr) minmax(0, 1fr); }
   /* 输入框和发送按钮排一行，像聊天软件那样，不要越写越高 */
   .si-chat-box { padding: 10px 10px 8px; flex-direction: row; align-items: flex-end; }
   .si-chat-box > .n-input { flex: 1; min-width: 0; }

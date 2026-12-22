@@ -61,6 +61,7 @@ const previewText = ref("");
 
 /** 断点与 styles.css 里 si-body 变上下分栏的 1100px 保持一致 */
 const STACK_QUERY = "(max-width: 1100px)";
+const COMPACT_QUERY = "(max-width: 850px), (max-width: 1100px) and (max-height: 600px)";
 const MIN_CHAT_HEIGHT = 180;
 const MIN_EDITOR_HEIGHT = 200;
 /** 分隔条自身占的高度，写进 grid-template-rows */
@@ -68,7 +69,11 @@ const SPLIT_BAR_HEIGHT = 14;
 
 const bodyEl = ref<HTMLElement>();
 const stackQuery = typeof window !== "undefined" ? window.matchMedia(STACK_QUERY) : undefined;
+const compactQuery = typeof window !== "undefined" ? window.matchMedia(COMPACT_QUERY) : undefined;
 const stacked = ref(stackQuery?.matches ?? false);
+const compact = ref(compactQuery?.matches ?? false);
+const compactPane = ref<"document" | "chat">("document");
+const split = computed(() => stacked.value && !compact.value);
 /** 拖动后的对话栏高度；0 表示没拖过，按默认比例算 */
 const chatHeight = ref(0);
 const resizing = ref(false);
@@ -92,7 +97,7 @@ const splitStyle = () => ({
 });
 
 function startChatResize(event: PointerEvent) {
-  if (!stacked.value) return;
+  if (!split.value) return;
   resizing.value = true;
   dragOrigin = { y: event.clientY, height: chatPaneHeight() };
   (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
@@ -113,14 +118,19 @@ function endChatResize(event: PointerEvent) {
 
 function syncStacked() {
   stacked.value = stackQuery?.matches ?? false;
-  if (stacked.value && !chatHeight.value) chatHeight.value = chatPaneHeight();
+  compact.value = compactQuery?.matches ?? false;
+  if (!split.value) resizing.value = false;
 }
 
 onMounted(() => {
   syncStacked();
   stackQuery?.addEventListener("change", syncStacked);
+  compactQuery?.addEventListener("change", syncStacked);
 });
-onBeforeUnmount(() => stackQuery?.removeEventListener("change", syncStacked));
+onBeforeUnmount(() => {
+  stackQuery?.removeEventListener("change", syncStacked);
+  compactQuery?.removeEventListener("change", syncStacked);
+});
 
 // ---- 写作依据：参考简历 + 目标岗位 ----
 
@@ -229,7 +239,7 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="page selfintro">
+  <div class="page selfintro" :class="{ 'si-compact': compact }">
     <div class="si-toolbar">
       <div class="si-tools">
         <n-select
@@ -255,7 +265,14 @@ onMounted(async () => {
       </div>
     </div>
 
-    <div class="si-basis">
+    <div v-if="compact" class="si-pane-switch" role="group" aria-label="自我介绍面板">
+      <n-button size="small" :type="compactPane === 'document' ? 'primary' : 'default'"
+        :aria-pressed="compactPane === 'document'" @click="compactPane = 'document'">稿件</n-button>
+      <n-button size="small" :type="compactPane === 'chat' ? 'primary' : 'default'"
+        :aria-pressed="compactPane === 'chat'" @click="compactPane = 'chat'">AI 对话</n-button>
+    </div>
+
+    <div v-show="!compact || compactPane === 'chat'" class="si-basis">
       <span class="si-basis-label">写作依据</span>
       <n-select
         class="si-basis-select"
@@ -280,8 +297,8 @@ onMounted(async () => {
     </div>
 
     <n-spin :show="loading">
-      <div ref="bodyEl" class="si-body" :class="{ stacked }" :style="stacked ? splitStyle() : undefined">
-        <section class="si-pane">
+      <div ref="bodyEl" class="si-body" :class="{ stacked: split, 'si-single-pane': compact }" :style="split ? splitStyle() : undefined">
+        <section v-show="!compact || compactPane === 'document'" class="si-pane">
           <div class="si-pane-head">
             <span>{{ editing ? "编辑" : "预览" }}</span>
             <button class="si-mode" :disabled="busy" @click="toggleEditing">{{ editing ? "完成" : "编辑" }}</button>
@@ -300,11 +317,11 @@ onMounted(async () => {
         </section>
 
         <!-- 窄屏上下分栏时，两栏之间给一条可拖动的分隔条 -->
-        <div v-if="stacked" class="split-bar" :class="{ active: resizing }"
+        <div v-if="split" class="split-bar" :class="{ active: resizing }"
           @pointerdown="startChatResize" @pointermove="moveChatResize"
           @pointerup="endChatResize" @pointercancel="endChatResize" />
 
-        <aside class="si-pane si-chat-pane">
+        <aside v-show="!compact || compactPane === 'chat'" class="si-pane si-chat-pane">
           <div class="si-pane-head">
             <span>让 AI 改</span>
             <!-- 常驻显示、空了置灰：只在有对话时才冒出来的话，想清空的人反而找不到 -->
@@ -355,7 +372,7 @@ onMounted(async () => {
       {{ filePath }}<span v-if="!versioned">（这个文件不在 git 仓库里，保存不会留版本）</span>
     </p>
 
-    <n-modal v-model:show="historyOpen" preset="card" style="width: 1000px; max-width: 94vw" title="历史版本">
+    <n-modal v-model:show="historyOpen" preset="card" class="intro-scroll-card" style="width: 1000px; max-width: 94vw" title="历史版本">
       <!-- 回滚按钮放标题栏（那块本来就是空的）：预览栏的每一行都是给内容的高度，
            在下面单开一行放按钮，等于从预览里挖走 47px -->
       <template #header-extra>

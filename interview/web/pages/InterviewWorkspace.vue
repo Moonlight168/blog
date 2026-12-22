@@ -1413,7 +1413,7 @@ onBeforeUnmount(() => {
       <div class="preview-body" v-html="renderMarkdown(previewText)" />
     </n-modal>
 
-    <n-modal v-model:show="introOpen" preset="card" style="width: 900px; max-width: 92vw" title="自我介绍">
+    <n-modal v-model:show="introOpen" preset="card" class="intro-scroll-card" style="width: 900px; max-width: 92vw" title="自我介绍">
       <n-select
         v-if="introFiles.length > 1"
         class="intro-switch"
@@ -1425,7 +1425,7 @@ onBeforeUnmount(() => {
         @update:value="openIntro"
       />
       <!-- eslint-disable-next-line vue/no-v-html -- markdown-it 以 html:false 渲染，已转义原始 HTML -->
-      <div class="preview-body" v-html="renderMarkdown(introText)" />
+      <div class="preview-body intro-dialog-preview" v-html="renderMarkdown(introText)" />
       <template #footer>
         <div class="intro-foot">
           <n-button size="small" @click="introOpen = false">关闭</n-button>
