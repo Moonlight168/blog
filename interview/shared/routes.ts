@@ -42,6 +42,7 @@ export const API = {
   interviewMessages: (id: string) => `/api/interviews/${id}/messages`,
   interviewPause: (id: string) => `/api/interviews/${id}/pause`,
   interviewResume: (id: string) => `/api/interviews/${id}/resume`,
+  interviewPresence: (id: string) => `/api/interviews/${id}/presence`,
   /** 停止生成：中断服务端这一轮，不落库、不扣分 */
   interviewCancel: (id: string) => `/api/interviews/${id}/cancel`,
   interviewDiscard: (id: string) => `/api/interviews/${id}/discard`,
@@ -89,6 +90,7 @@ export const PATTERN = {
   interviewMessages: "/api/interviews/:id/messages",
   interviewPause: "/api/interviews/:id/pause",
   interviewResume: "/api/interviews/:id/resume",
+  interviewPresence: "/api/interviews/:id/presence",
   interviewCancel: "/api/interviews/:id/cancel",
   interviewDiscard: "/api/interviews/:id/discard",
   interviewReport: "/api/interviews/:id/report",

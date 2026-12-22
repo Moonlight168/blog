@@ -1,48 +1,33 @@
 import { questionPayload } from "./plan.ts";
 import { normalizeAnchor } from "../archive/format.ts";
 import { EVENT } from "../../../shared/events.ts";
+import { interviewCommand } from "../../../shared/questions.ts";
 import type { Message, Session } from "../../../shared/types.ts";
 
-const NEXT_RE = /^(下一题|下一个|next)$/iu;
-const END_RE = /^(结束|结束面试|到此为止|end)$/iu;
-
 function fallbackSummary(attempts: Array<{ title: string; score: number; comment: string }>): string {
-  if (!attempts.length) return "本场面试已结束。本场没有形成可评分的回答，建议下一场先完整回答 2～3 道题再查看能力趋势。";
+  if (!attempts.length) {
+    return "**本场场均分**：本场没有点评记录\n**整体评价**：暂无评估——本场没有形成可评分的回答\n**薄弱**：暂未暴露明显短板\n**下一场重点**：先完整回答 2～3 道题再查看能力趋势";
+  }
   const average = Math.round(attempts.reduce((sum, item) => sum + Number(item.score || 0), 0) / attempts.length);
   const weakest = [...attempts].sort((a, b) => Number(a.score || 0) - Number(b.score || 0)).slice(0, 3).map((item) => item.title).join("、");
-  return `**场均分：${average}/100**\n\n**当前短板**：${weakest || "暂未暴露明显短板"}\n\n**下一场重点**：优先复习低分题并重新口述一遍。`;
+  return `**本场场均分**：${average}/100（${attempts.length} 题）\n**整体评价**：暂无评估——优先复习低分题\n**薄弱**：${weakest || "暂未暴露明显短板"}\n**下一场重点**：重新口述低分题并补齐关键点`;
 }
 
 export interface TurnResult {
   session: Session;
   messages: Message[];
-  /** 追问时记录用的整理后问句；回答仍保留原话 */
-  userText?: string;
   /** 落盘失败时撤回本轮作答 */
   rollbackAnswer?: () => Promise<void>;
 }
 
-/** 追问原话往往很零散，记录前整理成完整问句；失败就退回原话，不能影响答疑 */
-async function followupTextForRecord(agent: any, question: string, input: string): Promise<string> {
-  if (typeof agent?.normalizeFollowup !== "function") return input;
-  try {
-    return (await agent.normalizeFollowup({ question, input })) || input;
-  } catch {
-    return input;
-  }
-}
-
-export async function handleInterviewMessage({ session, text, piAgent, agent, recordAnswer, listAttempts, onEvent, signal, questionCount, prepareNext }: any): Promise<TurnResult> {
+export async function handleInterviewMessage({ session, text, piAgent, agent, recordAnswer, listAttempts, onEvent, signal }: any): Promise<TurnResult> {
   if (session.status !== "active") throw new Error("面试已结束");
   const input = text.trim();
-  if (NEXT_RE.test(input)) return advanceInterview({ session, ending: false, agent, listAttempts, questionCount, prepareNext });
-  if (END_RE.test(input)) return advanceInterview({ session, ending: true, agent, listAttempts });
-  // 本题已经直接看过答案：之后的输入只当追问答疑，不再评分
-  if ((session.currentQuestion as any)?.revealed) {
-    return handleInterviewFollowup({ session, text: input, piAgent, agent, onEvent, signal });
+  if (session.currentQuestionState === "answered" || session.currentQuestionState === "viewed" || session.currentQuestion?.revealed) {
+    return handleInterviewFollowup({ session, text: input, piAgent, onEvent, signal });
   }
 
-  // 追问回答先攒着：等原话整理完、用户气泡更新后再吐出来，避免答案先于问题出现
+  // 等模型确认这是答疑再显示正文，评分轮次只显示结构化点评。
   const pendingDrafts: any[] = [];
   const collectDraft = (event: any) => {
     if (event?.type === EVENT.draft) { pendingDrafts.push(event); return; }
@@ -51,21 +36,24 @@ export async function handleInterviewMessage({ session, text, piAgent, agent, re
   const decision = await piAgent.run({ session, text: input, onEvent: collectDraft, signal });
   signal?.throwIfAborted();
   if (decision.action === "followup") {
-    const userText = await followupTextForRecord(agent, session.currentQuestion?.title ?? "", input);
-    onEvent?.({ type: EVENT.user, content: userText });
     pendingDrafts.forEach((event) => onEvent?.(event));
-    return { session, userText, messages: [{ role: "assistant", kind: "followup", content: decision.reply }] };
+    return { session, messages: [{ role: "assistant", kind: "followup", content: decision.reply }] };
   }
-  const evaluation = decision.evaluation;
+  const { correctedStandardAnswer, ...evaluation } = decision.evaluation;
   if (!session.settings?.full) onEvent?.({ type: EVENT.evaluation, evaluation });
   const question = session.currentQuestion;
   // 没有当前题目就无从归档 —— 说清楚，别让它到下面以「读 undefined 的 title」崩掉
   if (!question) throw new Error("这一轮没有当前题目，无法记录作答");
-  const saved = await recordAnswer({ session, question, rawAnswer: input, evaluation });
+  const answeredQuestion = correctedStandardAnswer
+    ? { ...question, standardAnswer: normalizeAnchor(correctedStandardAnswer) }
+    : question;
+  const saved = await recordAnswer({ session, question: answeredQuestion, rawAnswer: input, evaluation });
   if (signal?.aborted) {
     await saved?.rollback?.();
     signal.throwIfAborted();
   }
+  session.currentQuestion = answeredQuestion;
+  session.currentQuestionState = "answered";
   session.completedCount = (session.completedCount ?? 0) + 1;
   let summaryMessages: Message[] = [];
   if (session.mode === "written" && (session.paperIndex ?? 0) + 1 >= (session.paperQuestions?.length ?? 0)) {
@@ -89,32 +77,24 @@ export async function handleInterviewMessage({ session, text, piAgent, agent, re
   };
 }
 
-/** 面试结束后只答疑：不出题、不评分、不归档 */
-export async function handleInterviewFollowup({ session, text, piAgent, agent, onEvent, signal }: any): Promise<TurnResult> {
+/** 当前题已处理或面试结束后的答疑。 */
+export async function handleInterviewFollowup({ session, text, piAgent, onEvent, signal }: any): Promise<TurnResult> {
   const input = String(text ?? "").trim();
   if (!input) throw new Error("消息不能为空");
   // 结束后打字「下一题」「结束」也不能出题，直接说明，别让模型自由发挥
-  if (NEXT_RE.test(input) || END_RE.test(input)) {
+  if (session.status === "completed" && interviewCommand(input)) {
     return {
       session,
       messages: [{ role: "assistant" as const, kind: "followup", content: "本场面试已经结束了，不能再出题。想继续练习请新建一场面试，这里可以继续问之前题目的问题。" }],
     };
   }
-  // 结束后只答疑，同样等原话整理完再显示回答
-  const pendingDrafts: any[] = [];
-  const collectDraft = (event: any) => {
-    if (event?.type === EVENT.draft) { pendingDrafts.push(event); return; }
-    onEvent?.(event);
-  };
-  const decision = await piAgent.run({ session, text: input, onEvent: collectDraft, signal, followupOnly: true });
+  const decision = await piAgent.run({ session, text: input, onEvent, signal, followupOnly: true });
   signal?.throwIfAborted();
   const reply = decision.action === "followup" && decision.reply
     ? decision.reply
-    : "面试已经结束了，这里只回答问题。想继续练习可以新建一场面试。";
-  const userText = await followupTextForRecord(agent, session.currentQuestion?.title ?? "", input);
-  onEvent?.({ type: EVENT.user, content: userText });
-  pendingDrafts.forEach((event) => onEvent?.(event));
-  return { session, userText, messages: [{ role: "assistant" as const, kind: "followup", content: reply }] };
+    : session.status === "completed" ? "面试已经结束。可以继续就本场题目提问。"
+      : "这道题已经处理过了。可以继续提问，或进入下一题。";
+  return { session, messages: [{ role: "assistant" as const, kind: "followup", content: reply }] };
 }
 
 /**
@@ -124,54 +104,67 @@ export async function handleInterviewFollowup({ session, text, piAgent, agent, o
 export function revealAnswer({ session, db }: { session: Session; db: any }): TurnResult {
   const question = session.currentQuestion;
   if (!question) throw new Error("当前没有题目，无法查看答案");
+  if (session.currentQuestionState === "answered" || session.currentQuestionState === "viewed" || question.revealed) {
+    throw new Error("本题已经作答或查看过答案");
+  }
   const title = String(question.title ?? question.prompt ?? "").trim();
-  const seen = db.prepare("SELECT id FROM attempts WHERE session_id=? AND question_title=? AND revealed=1").get(session.id, title);
-  if (!seen) {
-    // 没作答就没有可归档的内容：不挂题库 id 与源文件，历史里只当一条「未作答」记录
-    db.prepare("INSERT INTO attempts(session_id,question_title,raw_answer,evaluation,created_at,attempt_key,standard_answer,question_id,source_path,revealed) VALUES(?,?,?,?,?,?,?,?,?,1)")
+  const inserted = db.prepare("INSERT INTO attempts(session_id,question_title,raw_answer,evaluation,created_at,attempt_key,standard_answer,question_id,source_path,revealed) VALUES(?,?,?,?,?,?,?,?,?,1)")
       .run(
         session.id, title, "",
         JSON.stringify({ score: null, comment: "直接查看答案，本题不计入评分", revealed: true }),
         new Date().toISOString(), null, normalizeAnchor(String(question.standardAnswer ?? "")), "", "",
       );
-  }
-  (question as any).revealed = true;
-  session.currentQuestion = question;
+  session.currentQuestion = { ...question, revealed: true };
+  session.currentQuestionState = "viewed";
   return {
     session,
+    rollbackAnswer: async () => { db.prepare("DELETE FROM attempts WHERE id=?").run(inserted.lastInsertRowid); },
     messages: [{ role: "assistant" as const, kind: "answer", content: String(question.standardAnswer ?? "") || "（这道题暂无标准答案）" }],
   };
 }
 
-export async function advanceInterview({ session, ending, agent, listAttempts, prepareNext }: any): Promise<TurnResult> {
+/** 结束本场并生成总评：手动结束、书面末题、模型判断问得差不多都走这里 */
+async function finishSession({ session, agent, listAttempts }: any): Promise<Message[]> {
+  session.status = "completed";
+  session.endedAt = new Date().toISOString();
+  const attempts = listAttempts?.(session.id) ?? [];
+  let summary;
+  try { summary = await agent.summarize({ session, attempts }); }
+  catch { summary = fallbackSummary(attempts); }
+  return [{ role: "assistant" as const, kind: "summary", content: summary }];
+}
+
+export async function advanceInterview({ session, ending, agent, listAttempts, prepareNext, askedQuestionCount = 0 }: any): Promise<TurnResult> {
   const messages: Message[] = [];
   const nextPaperIndex = (session.paperIndex ?? 0) + 1;
   const paperFinished = session.mode === "written" && nextPaperIndex >= (session.paperQuestions?.length ?? 0);
   if (ending || paperFinished) {
-    session.status = "completed";
-    session.endedAt = new Date().toISOString();
-    const attempts = listAttempts?.(session.id) ?? [];
-    let summary;
-    try { summary = await agent.summarize({ session, attempts }); }
-    catch { summary = fallbackSummary(attempts); }
-    messages.push({ role: "assistant", kind: "summary", content: summary });
+    messages.push(...(await finishSession({ session, agent, listAttempts })));
     return { session, messages };
   }
+  // 完整模拟 / 专项练习：已经问过至少 2 道主题（已作答、查看答案或跳过都算）后，
+  // 把「问得差不多就收尾」交给出题模型在本次调用里一起判断；编码面试保持手动结束。
+  const allowEnd = !["written", "coding"].includes(session.mode) && askedQuestionCount >= 2;
   let next;
   if (session.mode === "written") {
     session.paperIndex = nextPaperIndex;
     next = session.paperQuestions[nextPaperIndex];
   } else {
     await prepareNext?.(true);
-    next = await agent.generateQuestion({ session });
+    next = await agent.generateQuestion({ session, allowEnd });
     if (next === null && prepareNext) {
       // 模型判断上一条回答没有可追问的点，再读取并推进常规考点。
       await prepareNext(false);
-      next = await agent.generateQuestion({ session });
+      next = await agent.generateQuestion({ session, allowEnd });
+    }
+    if (next?.ended === true) {
+      messages.push(...(await finishSession({ session, agent, listAttempts })));
+      return { session, messages };
     }
     if (!next) throw new Error("模型没有生成下一题");
   }
   session.currentQuestion = next;
+  session.currentQuestionState = "unanswered";
   messages.push({ role: "assistant" as const, kind: "question", content: next.prompt ?? next.title, payload: questionPayload(session) });
   return { session, messages };
 }

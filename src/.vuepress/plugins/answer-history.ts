@@ -63,6 +63,16 @@ export const answerHistoryPlugin = (): Plugin => {
 
     extendsPage(page, app) {
       const tpl = page.sfcBlocks.template;
+      if (app.env.isBuild) {
+        page.links = page.links.filter(({ absolute }) => !absolute?.startsWith("/private/"));
+        if (tpl?.contentStripped) {
+          tpl.contentStripped = tpl.contentStripped.replace(
+            /(?:→\s*)?<RouteLink to="\/private\/[^"]*">回答历史<\/RouteLink>/g,
+            "",
+          );
+        }
+        return;
+      }
       if (tpl?.contentStripped) {
         tpl.contentStripped = tpl.contentStripped.replace(
           /<RouteLink to="([^"]*)">回答历史<\/RouteLink>/g,

@@ -432,7 +432,7 @@ test("二次优化标准答案：按用户要求改，锚点格式保持不变",
   });
 });
 
-test("项目题必须查项目事实：命中项目直接注入速查段，命中不到才让模型决定查阅", async () => {
+test("项目题先固定题干，再用命中的底稿修正参考答案", async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "interview-facts-"));
   const resumePath = path.join(root, "临时简历.md");
   const factsDir = path.join(root, "面试准备", "项目事实");
@@ -444,29 +444,15 @@ test("项目题必须查项目事实：命中项目直接注入速查段，命�
     resumePath, resumeExcerpt: "简历",
     nextFocus: { label: "项目A 怎么做的", anchor: "项目A", phase: "project", section: "项目经历", index: 1, total: 2, round: 1 },
   });
-  const finalQuestion = JSON.stringify({ title: "项目A 里怎么加锁？", prompt: "项目A 里怎么加锁？", standardAnswer: ANSWER, topic: "项目经历", framework: "conclusion" });
+  const draftQuestion = JSON.stringify({ title: "项目A 的并发请求怎么处理？", prompt: "项目A 的并发请求怎么处理？", standardAnswer: ANSWER, topic: "项目经历", framework: "conclusion" });
+  const groundedAnswer = "**锚点**：`锁`\n1. **锁**：Redis";
   try {
-    // 项目题命中底稿：直接注入事实速查段，不再给「可查阅」入口
-    await withStubbedChat(QUESTION_REPLY, async (agent, body) => {
-      await agent.generateQuestion({ session: projectSession() });
-      assert.doesNotMatch(String(body().messages[0].content), /可查阅的项目资料/);
-      const user = String(body().messages[1].content);
-      assert.match(user, /【项目事实 · 项目A】/);
-      assert.match(user, /真实事实：用 Redis 锁/);
-    });
-    // 题目文本命中不到项目名时，退回目录让模型自己选
-    await withSequence([JSON.stringify({ readProject: "项目A" }), finalQuestion], async (agent) => {
-      const session = makeSession({
-        mode: "jd", jdPath: "resume/zhangsan/jobs/AI应用.md", jdExcerpt: "", resumeFocus: "project",
-        resumePath, resumeExcerpt: "简历",
-        nextFocus: { label: "收盘后对账怎么做", anchor: "", phase: "project", section: "项目经历", index: 1, total: 2, round: 1 },
-      });
-      const result = await agent.generateQuestion({ session });
-      assert.equal(result.title, "项目A 里怎么加锁？");
-      const messages = lastBody().messages;
-      assert.match(String(messages[0].content), /【项目资料已提供】/, "第二次请求不再给查阅入口");
-      assert.match(String(messages[1].content), /【已查阅项目事实 · 项目A】/);
-      assert.match(String(messages[1].content), /真实事实：用 Redis 锁/);
+    await withSequence([draftQuestion, JSON.stringify({ title: "泄露底稿的题干？", standardAnswer: groundedAnswer })], async (agent) => {
+      const result = await agent.generateQuestion({ session: projectSession() });
+      assert.equal(result.title, "项目A 的并发请求怎么处理？");
+      assert.equal(result.standardAnswer, groundedAnswer);
+      assert.doesNotMatch(String(bodies[0].messages.map(({ content }) => content).join("\n")), /用 Redis 锁/);
+      assert.match(String(lastBody().messages[1].content), /真实事实：用 Redis 锁/);
     });
     // 八股题不提供项目资料目录
     await withStubbedChat(QUESTION_REPLY, async (agent, body) => {
@@ -574,17 +560,42 @@ test("简历深挖的考点提纲只拆所选板块，且不带 JD", async () =>
 });
 
 test("总评的提示词同样带上目标 JD，并要求简短、方便记忆", async () => {
-  await withStubbedChat({ level: "一般", weak: "并发", next: "多练" }, async (agent) => {
-    await agent.summarize({
+  await withStubbedChat({ level: "合格偏上", comment: "基础够用，项目细节偏浅", weak: "并发", next: "多练" }, async (agent) => {
+    const summary = await agent.summarize({
       session: makeSession({ series: "Java", chapterPath: "Java/JVM.md", completedCount: 1, jdExcerpt: JD, skillSnapshot: "" }),
       attempts: [{ title: "题？", score: 60, comment: "点评" }],
     });
     const messages = JSON.stringify(lastBody().messages);
     assert.match(messages, /LangGraph/, "JD 正文要进总评提示词");
-    assert.match(messages, /不超过 20 字/);
+    assert.match(messages, /尽量简洁/);
     assert.match(messages, /最多 3 个知识点/);
     assert.match(messages, /最多 3 条/);
     assert.match(messages, /不要逐题复述点评/);
+    assert.equal(summary, "**本场场均分**：60/100（1 题）\n**整体评价**：合格偏上——基础够用，项目细节偏浅\n**薄弱**：并发\n**下一场重点**：多练");
+  });
+});
+
+test("开放自动结束时把本场进度（已作答点评、查看答案、跳过）附给出题模型", async () => {
+  const session: SessionWithFocus = {
+    ...makeSession({ mode: "jd", chapterPath: "", settings: { full: false, autoArchive: false, level: "junior", project: "mixed", adaptive: false, autoNext: false } }),
+    askedQuestions: ["第一题？"],
+    progress: [
+      { title: "第一题？", status: "answered", score: 82, comment: "区别讲清了，场景选型偏笼统" },
+      { title: "第二题？", status: "viewed" },
+      { title: "第三题？", status: "skipped" },
+    ],
+  };
+  await withStubbedChat(QUESTION_REPLY, async (agent) => {
+    await agent.generateQuestion({ session, allowEnd: true });
+    const user = String(lastBody().messages[1].content);
+    assert.match(user, /本场进度/);
+    assert.match(user, /第一题？——已作答 82\/100：区别讲清了，场景选型偏笼统/);
+    assert.match(user, /第二题？——直接查看答案（视为不会）/);
+    assert.match(user, /第三题？——跳过（未作答）/);
+  });
+  await withStubbedChat(QUESTION_REPLY, async (agent) => {
+    await agent.generateQuestion({ session, allowEnd: false });
+    assert.doesNotMatch(String(lastBody().messages[1].content), /本场进度/);
   });
 });
 
@@ -725,6 +736,36 @@ test("项目经历题允许基础业务与表字段细节，不编造标准答�
     assert.match(system, /关键字段/);
     assert.match(system, /允许介绍项目基本信息/);
     assert.match(system, /未知的真实表名/);
+  });
+});
+
+test("推进下一题时模型可以返回结束信号；未开放结束时不认这个字段", async () => {
+  const settings = { full: false, autoArchive: false, level: "junior", project: "mixed", adaptive: true, autoNext: false } as const;
+  const practice = makeSession({ mode: "jd", resumeFocus: "mixed", jdPath: "", resumeExcerpt: "简历", skillSnapshot: "", settings });
+  await withStubbedChat({ end: true, reason: "简历主要考点已经问完" }, async (agent, body) => {
+    const result = await agent.generateQuestion({ session: practice, allowEnd: true });
+    assert.deepEqual(result, { ended: true, reason: "简历主要考点已经问完" });
+    assert.match(String(body().messages[0].content), /"end":true/);
+    assert.match(String(body().messages[0].content), /专项练习/);
+  });
+  await withStubbedChat({ end: true, reason: "够了" }, async (agent, body) => {
+    await assert.rejects(() => agent.generateQuestion({ session: practice, allowEnd: false }), /结构不完整/);
+    assert.doesNotMatch(String(body().messages[0].content), /"end":true/);
+  });
+
+  const fullSettings = { ...settings, full: true };
+  const fullSession = makeSession({ mode: "interview", settings: fullSettings, resumeExcerpt: "简历", skillSnapshot: "" });
+  await withStubbedChat({ end: true, reason: "足以得出结论" }, async (agent, body) => {
+    const result = await agent.generateQuestion({ session: fullSession, allowEnd: true });
+    assert.deepEqual(result, { ended: true, reason: "足以得出结论" });
+    assert.match(String(body().messages[0].content), /完整模拟面试/);
+    assert.match(String(body().messages[0].content), /"end":true/);
+  });
+  // 人事面（含完整模拟）走另一条出题分支，也要支持结束信号
+  const hrSession = makeSession({ mode: "hr", series: "基础知识", chapterPath: "基础知识/协作交流.md", settings: fullSettings, resumeExcerpt: "简历", skillSnapshot: "" });
+  await withStubbedChat({ end: true, reason: "行为面问得差不多" }, async (agent) => {
+    const result = await agent.generateQuestion({ session: hrSession, allowEnd: true });
+    assert.deepEqual(result, { ended: true, reason: "行为面问得差不多" });
   });
 });
 

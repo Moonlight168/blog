@@ -27,7 +27,7 @@ Docker Desktop 集成了以下核心组件：
 ### 2.2 安装步骤
 
 #### 1. 启用 WSL 2（推荐）
-wsl安装参考：[Windows子系统WSL完全指南](my-docs\src\blogs\linux\Windows子系统WSL完全指南.md)  
+wsl安装参考：[Windows子系统WSL完全指南](/blogs/linux/Windows子系统WSL完全指南.md)
 
 #### 2. 下载并安装 Docker Desktop
 

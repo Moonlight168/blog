@@ -1,7 +1,6 @@
 <template>
   <n-config-provider :theme="null" :theme-overrides="themeOverrides" :locale="zhCN" :date-locale="dateZhCN">
-    <n-message-provider>
-      <div class="checkin-dashboard">
+    <div class="checkin-dashboard">
         <!-- 报名提醒跑马灯 -->
         <div class="marquee" aria-label="27届报名节点提醒">
           <div class="marquee-track">
@@ -158,17 +157,16 @@
             <n-button size="small" type="primary" @click="editAddTask"><template #icon><n-icon><Plus /></n-icon></template>添加</n-button>
           </div>
         </n-modal>
-      </div>
-    </n-message-provider>
+    </div>
   </n-config-provider>
 </template>
 
 <script setup>
-import { ref, reactive, computed, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
 import {
-  NConfigProvider, NMessageProvider, NGrid, NGi, NCard, NStatistic,
+  NConfigProvider, NGrid, NGi, NCard, NStatistic,
   NIcon, NSpace, NButton, NInput, NCheckbox, NTag, NModal,
-  useMessage, zhCN, dateZhCN,
+  createDiscreteApi, zhCN, dateZhCN,
 } from 'naive-ui'
 import { Plus, Edit, Trash, ChevronLeft, ChevronRight, Refresh } from '@vicons/tabler'
 
@@ -197,7 +195,7 @@ const slotTitle = (title, date) => {
   return (day % 2 === 1 ? odd : even).trim()
 }
 
-let msg = null
+let notifications
 const day = reactive({ date: today, slots: [], tasks: [] })
 const newTask = ref('')
 const heatmap = ref([])  // [{date, done, total, rate}]
@@ -206,28 +204,55 @@ const viewYear = ref(now.getFullYear())
 const viewMonth = ref(now.getMonth())  // 0-11
 
 onMounted(() => {
-  try { msg = useMessage() } catch (e) {}
+  notifications = createDiscreteApi(['message'], {
+    configProviderProps: { theme: null, themeOverrides, locale: zhCN, dateLocale: dateZhCN },
+  })
   loadDay()
   loadHeatmap()
 })
+onBeforeUnmount(() => notifications?.unmount())
+
+const checkinRequest = async (path = '', body) => {
+  const response = await fetch('/api/checkin' + path, body === undefined ? undefined : {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  const result = await response.json().catch(() => null)
+  if (!response.ok || result?.success !== true) {
+    throw new Error(result?.error || (response.ok ? '接口未确认操作成功' : `请求失败（HTTP ${response.status}）`))
+  }
+  return result
+}
 
 // ===== 今日打卡 =====
 const loadDay = async () => {
   try {
-    const d = await fetch('/api/checkin?date=' + today).then(r => r.json())
-    if (!d.success) throw new Error(d.error)
+    const d = await checkinRequest('?date=' + today)
     day.slots = d.slots
     day.tasks = d.tasks
-  } catch (e) { msg?.warning('加载失败：' + e.message) }
+  } catch (e) { notifications?.message.warning('加载今日打卡失败：' + e.message) }
 }
 
-const toggleSlot = async (s) => {
-  s.done = !s.done  // 乐观更新
+const pendingToggles = new Set()
+const toggleCheckin = async (item, target, refresh) => {
+  const key = target.logId == null ? `${target.date}:${target.slotId}` : `task:${target.logId}`
+  if (pendingToggles.has(key)) return
+  pendingToggles.add(key)
+  const previous = item.done
+  item.done = !previous
   try {
-    await fetch('/api/checkin/toggle', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ date: today, slotId: s.slot_id }) })
-    loadHeatmap()
-  } catch (e) { s.done = !s.done; msg?.warning('保存失败') }
+    await checkinRequest('/toggle', target)
+    refresh()
+  } catch (e) {
+    item.done = previous
+    notifications?.message.warning('保存打卡失败：' + e.message)
+  } finally {
+    pendingToggles.delete(key)
+  }
 }
+const toggleSlot = (s) => toggleCheckin(s, { date: today, slotId: s.slot_id }, loadHeatmap)
+const toggleTask = (t) => toggleCheckin(t, { logId: t.log_id }, loadHeatmap)
 
 // 当日临时改某固定段标题（只影响今天，不动模板）
 const editingSlot = ref(null)
@@ -238,43 +263,34 @@ const saveSlotTitle = async (s) => {
   const title = editingText.value.trim()
   editingSlot.value = null
   try {
-    await fetch('/api/checkin/slot-title', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ date: today, slotId: s.slot_id, title }) })
+    await checkinRequest('/slot-title', { date: today, slotId: s.slot_id, title })
     await loadDay()
-  } catch (e) { msg?.warning('保存失败') }
+  } catch (e) { notifications?.message.warning('保存任务名称失败：' + e.message) }
 }
 const resetSlot = async (s) => {
   try {
-    await fetch('/api/checkin/slot-title', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ date: today, slotId: s.slot_id, title: '' }) })
+    await checkinRequest('/slot-title', { date: today, slotId: s.slot_id, title: '' })
     await loadDay()
-  } catch (e) { msg?.warning('恢复失败') }
-}
-
-const toggleTask = async (t) => {
-  t.done = !t.done
-  try {
-    await fetch('/api/checkin/toggle', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ logId: t.log_id }) })
-    loadHeatmap()
-  } catch (e) { t.done = !t.done; msg?.warning('保存失败') }
+  } catch (e) { notifications?.message.warning('恢复任务名称失败：' + e.message) }
 }
 
 const addTask = async () => {
   const title = newTask.value.trim()
   if (!title) return
   try {
-    const d = await fetch('/api/checkin/task', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ date: today, title }) }).then(r => r.json())
-    if (!d.success) throw new Error(d.error)
+    const d = await checkinRequest('/task', { date: today, title })
     day.tasks.push({ log_id: d.logId, title: d.title, done: false, slot_id: null })
     newTask.value = ''
     loadHeatmap()
-  } catch (e) { msg?.warning('添加失败：' + e.message) }
+  } catch (e) { notifications?.message.warning('添加任务失败：' + e.message) }
 }
 
 const removeTask = async (t) => {
   try {
-    await fetch('/api/checkin/task/delete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ logId: t.log_id }) })
+    await checkinRequest('/task/delete', { logId: t.log_id })
     day.tasks = day.tasks.filter(x => x.log_id !== t.log_id)
     loadHeatmap()
-  } catch (e) { msg?.warning('删除失败') }
+  } catch (e) { notifications?.message.warning('删除任务失败：' + e.message) }
 }
 
 // ===== 统计 =====
@@ -314,9 +330,9 @@ const loadHeatmap = async () => {
   const last = new Date(viewYear.value, viewMonth.value + 1, 0).getDate()
   const to = `${viewYear.value}-${String(viewMonth.value + 1).padStart(2, '0')}-${String(last).padStart(2, '0')}`
   try {
-    const d = await fetch(`/api/checkin/heatmap?from=${from}&to=${to}`).then(r => r.json())
-    if (d.success) heatmap.value = d.data
-  } catch (e) {}
+    const d = await checkinRequest(`/heatmap?from=${from}&to=${to}`)
+    heatmap.value = d.data
+  } catch (e) { notifications?.message.warning('加载打卡日历失败：' + e.message) }
 }
 
 const shiftMonth = (delta) => {
@@ -356,12 +372,11 @@ const editNewTask = ref('')
 const selectDate = async (date) => {
   editDate.value = date
   try {
-    const d = await fetch('/api/checkin?date=' + date).then(r => r.json())
-    if (!d.success) throw new Error(d.error)
+    const d = await checkinRequest('?date=' + date)
     editDay.slots = d.slots
     editDay.tasks = d.tasks
     dayOpen.value = true
-  } catch (e) { msg?.warning('加载失败：' + e.message) }
+  } catch (e) { notifications?.message.warning('加载打卡记录失败：' + e.message) }
 }
 
 // 编辑弹窗操作后：刷新热力图；若改的是今天，同步今日区
@@ -370,37 +385,24 @@ const afterEdit = () => {
   if (editDate.value === today) loadDay()
 }
 
-const editToggleSlot = async (s) => {
-  s.done = !s.done
-  try {
-    await fetch('/api/checkin/toggle', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ date: editDate.value, slotId: s.slot_id }) })
-    afterEdit()
-  } catch (e) { s.done = !s.done; msg?.warning('保存失败') }
-}
-const editToggleTask = async (t) => {
-  t.done = !t.done
-  try {
-    await fetch('/api/checkin/toggle', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ logId: t.log_id }) })
-    afterEdit()
-  } catch (e) { t.done = !t.done; msg?.warning('保存失败') }
-}
+const editToggleSlot = (s) => toggleCheckin(s, { date: editDate.value, slotId: s.slot_id }, afterEdit)
+const editToggleTask = (t) => toggleCheckin(t, { logId: t.log_id }, afterEdit)
 const editAddTask = async () => {
   const title = editNewTask.value.trim()
   if (!title) return
   try {
-    const d = await fetch('/api/checkin/task', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ date: editDate.value, title }) }).then(r => r.json())
-    if (!d.success) throw new Error(d.error)
+    const d = await checkinRequest('/task', { date: editDate.value, title })
     editDay.tasks.push({ log_id: d.logId, title: d.title, done: false, slot_id: null })
     editNewTask.value = ''
     afterEdit()
-  } catch (e) { msg?.warning('添加失败：' + e.message) }
+  } catch (e) { notifications?.message.warning('添加任务失败：' + e.message) }
 }
 const editRemoveTask = async (t) => {
   try {
-    await fetch('/api/checkin/task/delete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ logId: t.log_id }) })
+    await checkinRequest('/task/delete', { logId: t.log_id })
     editDay.tasks = editDay.tasks.filter(x => x.log_id !== t.log_id)
     afterEdit()
-  } catch (e) { msg?.warning('删除失败') }
+  } catch (e) { notifications?.message.warning('删除任务失败：' + e.message) }
 }
 
 // ===== 编辑作息 =====
@@ -408,21 +410,20 @@ const tplOpen = ref(false)
 const tplDraft = ref([])
 const openTemplate = async () => {
   try {
-    const d = await fetch('/api/checkin/template').then(r => r.json())
-    if (d.success) tplDraft.value = d.data.map(r => ({ time_range: r.time_range, title: r.title }))
+    const d = await checkinRequest('/template')
+    tplDraft.value = d.data.map(r => ({ time_range: r.time_range, title: r.title }))
     tplOpen.value = true
-  } catch (e) { msg?.warning('加载模板失败') }
+  } catch (e) { notifications?.message.warning('加载作息模板失败：' + e.message) }
 }
 const saveTemplate = async () => {
   try {
     const rows = tplDraft.value.filter(r => r.time_range.trim() && r.title.trim())
-    const d = await fetch('/api/checkin/template', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rows }) }).then(r => r.json())
-    if (!d.success) throw new Error(d.error)
+    await checkinRequest('/template', { rows })
     tplOpen.value = false
-    msg?.success('已保存作息')
+    notifications?.message.success('已保存作息')
     await loadDay()
     loadHeatmap()
-  } catch (e) { msg?.warning('保存失败：' + e.message) }
+  } catch (e) { notifications?.message.warning('保存作息失败：' + e.message) }
 }
 </script>
 

@@ -4,6 +4,8 @@ import { randomUUID } from "node:crypto";
 import { HttpError, type Route } from "./router.ts";
 import { asRows, normalizeResumeFocus } from "../db/index.ts";
 import { API, PATTERN } from "../../shared/routes.ts";
+import { interviewCommand } from "../../shared/questions.ts";
+import { idlePauseAt } from "../../shared/timer.ts";
 import { config } from "../infra/config/index.ts";
 import { isAllowedJob, isAllowedResume, readResume } from "../context.ts";
 import { EVENT } from "../../shared/events.ts";
@@ -18,36 +20,42 @@ import { attemptMessageIds, followupsByAttempt, questionStats } from "../modules
 import { listRealInterviews, readRealInterview } from "../modules/interview/real.ts";
 import {
   HR_CHAPTER, HR_SERIES, agent, recordAnswer, attemptStats, averageScore,
-  db, interviewRuns, messagesFor, persistTurn, piAgent, prepareGeneration, questionCount, questionIndex,
+  db, interviewRuns, messagesFor, persistTurn, piAgent, prepareGeneration, questionIndex,
   rowToSession, ruleSnapshot, sessionLocks, listAttempts,
 } from "../context.ts";
 
 function requireSession(id: string) {
   const session = rowToSession(db.prepare("SELECT * FROM sessions WHERE id=?").get(id) as never);
   if (!session) throw new HttpError(404, "面试记录不存在");
+  const pausedAt = idlePauseAt(session);
+  if (pausedAt && !sessionLocks.has(id)) {
+    session.status = "paused";
+    session.pausedAt = pausedAt;
+    persistTurn(session, null, []);
+  }
   return session;
 }
 
 /** 从尾往前找当前题：先碰到 question 说明它还悬着（没作答也没看答案），先碰到点评/答案说明已消费 */
-function currentQuestionUntouched(messages: Array<{ kind: string }>): boolean {
+function currentQuestionState(messages: Array<{ kind: string }>) {
+  let viewed = false;
   for (let index = messages.length - 1; index >= 0; index -= 1) {
-    if (messages[index].kind === "answer" || messages[index].kind === "evaluation") return false;
-    if (messages[index].kind === "question") return true;
+    if (messages[index].kind === "evaluation") return "answered";
+    if (messages[index].kind === "answer") viewed = true;
+    if (messages[index].kind === "question") return viewed ? "viewed" : "unanswered";
   }
-  return false;
+  return undefined;
 }
 
-function visibleSession(session: ReturnType<typeof requireSession>) {
-  if (!session.settings?.full || session.status === "completed") return session;
-  const currentQuestion = session.currentQuestion && { ...session.currentQuestion, standardAnswer: "" };
-  return { ...session, currentQuestion, paperQuestions: [] };
-}
-
-function visibleMessages(session: ReturnType<typeof requireSession>) {
+function interviewView(session: ReturnType<typeof requireSession>) {
   const messages = messagesFor(session.id);
-  return session.settings?.full && session.status !== "completed"
-    ? messages.filter((message) => !["evaluation", "answer"].includes(message.kind))
-    : messages;
+  const view = { ...session, currentQuestionState: currentQuestionState(messages) };
+  if (!session.settings?.full || session.status === "completed") return { session: view, messages };
+  const currentQuestion = view.currentQuestion && { ...view.currentQuestion, standardAnswer: "" };
+  return {
+    session: { ...view, currentQuestion, paperQuestions: [] },
+    messages: messages.filter((message) => !["evaluation", "answer"].includes(message.kind)),
+  };
 }
 
 function readSettings(body: any) {
@@ -152,13 +160,15 @@ export default [
           session.currentQuestion = await agent.generateQuestion({ session });
         }
       }
+      session.startedAt = new Date().toISOString();
+      session.lastActiveAt = session.startedAt;
       persistTurn(session, null, [{
         role: "assistant",
         kind: "question",
         content: session.currentQuestion.prompt ?? session.currentQuestion.title,
         payload: questionPayload(session),
       }]);
-      return { session: visibleSession(session), messages: visibleMessages(session) };
+      return interviewView(session);
     },
   },
   {
@@ -167,7 +177,7 @@ export default [
     pattern: API.interviews,
     handler: () => {
       const rows = db.prepare(`SELECT id,series,chapter_path AS chapterPath,resume_path AS resumePath,mode,status,
-        jd_path AS jdPath,resume_focus AS resumeFocus, settings, paused_at AS pausedAt, paused_ms AS pausedMs,
+        jd_path AS jdPath,resume_focus AS resumeFocus, settings, paused_at AS pausedAt, paused_ms AS pausedMs, last_active_at AS lastActiveAt,
         started_at AS startedAt,ended_at AS endedAt,duration_minutes AS durationMinutes,
         completed_count AS completedCount FROM sessions ORDER BY started_at DESC`).all();
       const stats = attemptStats(new Set(rows.map((row) => String(row.id))));
@@ -216,7 +226,7 @@ export default [
     pattern: PATTERN.interview,
     handler: ({ params }) => {
       const session = requireSession(params.id);
-      return { session: visibleSession(session), messages: visibleMessages(session) };
+      return interviewView(session);
     },
   },
   {
@@ -262,13 +272,14 @@ export default [
     handler: async ({ params, body, request, response }) => {
       const id = params.id;
       if (sessionLocks.has(id)) throw new HttpError(409, "当前会话正在处理上一条消息，请稍后重试");
+      const session = requireSession(id);
       sessionLocks.add(id);
       // 先建好中断句柄：校验阶段抛错时 finally 也要能引用到它
       const requestController = new AbortController();
+      const run = { turnId: typeof body.turnId === "string" ? body.turnId : "", controller: requestController };
 
       let streamResponse = body.stream === true;
       try {
-        const session = requireSession(id);
         // 暂停中不接受任何消息（含下一题/结束）：界面上这些都禁用了，这里是兜底。
         // 放在引擎之前，否则引擎只会笼统地说「面试已结束」，还会变成 500。
         if (session.status === "paused") throw new HttpError(409, "面试已暂停，请先点「继续」");
@@ -277,7 +288,7 @@ export default [
 
         // 客户端断开（手机切后台、锁屏）不再中断这一轮：模型继续跑完并落库，
         // 前端回到前台拉一次记录就能补上点评与答案。真正的「停止生成」走 /cancel。
-        interviewRuns.set(id, requestController);
+        interviewRuns.set(id, run);
         const emit = (event: unknown) => {
           if (!streamResponse || response.destroyed || response.writableEnded) return;
           if (!response.headersSent) response.writeHead(200, { "Content-Type": "application/x-ndjson; charset=utf-8", "Cache-Control": "no-store", Connection: "keep-alive" });
@@ -285,21 +296,32 @@ export default [
         };
 
         // 界面上「下一题」「结束」「查看答案」是按钮，直接指定动作，不经模型判断
-        const action = ["next", "end", "reveal"].includes(body.action) ? body.action : null;
         const content = String(body.content ?? "").trim();
+        const action = ["next", "end", "reveal"].includes(body.action) ? body.action
+          : session.status === "active" ? interviewCommand(content) : null;
         if (!action && !content) throw new HttpError(400, "消息不能为空");
-        // 当前题还没被消费时，「下一题」必须来自跳过确认弹窗（带 skip 标记）：
-        // 没有这道闸，断连补显不及时或任何自动触发都会连着跳题，一次蹦出两道题（实测发生过）。
-        const untouched = action === "next" && currentQuestionUntouched(messagesFor(session.id));
-        const skipRequested = body.skip === true;
-        console.log(JSON.stringify({ event: "interview_message", session: id, action, skip: skipRequested, untouched }));
-        if (untouched && !skipRequested) throw new HttpError(409, "当前题还没有回答，也未查看答案；要跳过请在弹窗里确认");
+        const messages = messagesFor(session.id);
+        session.currentQuestionState = currentQuestionState(messages);
+        const questionMessageId = messages.findLast((message) => message.kind === "question")?.id;
+        const mustIdentifyQuestion = session.status === "active" && (action === null || action === "reveal");
+        if (action !== "end" && (mustIdentifyQuestion || body.questionMessageId !== undefined)
+          && questionMessageId !== body.questionMessageId) {
+          throw new HttpError(409, body.questionMessageId === undefined
+            ? "无法确认当前题目，请刷新页面后重试"
+            : "题目已更新，请核对最新题目后重试");
+        }
+        if (action === "next" && session.currentQuestionState === "unanswered" && body.skip !== true) {
+          throw new HttpError(409, "当前题还没有回答，也未查看答案；要跳过请在弹窗里确认");
+        }
 
         // 只有「下一题」会出题；出题前把已问过的题和本轮考点挂到 session 上供提示词使用
         if (action === "reveal" && session.settings?.full && session.status !== "completed") throw new HttpError(409, "完整面试结束后查看答案");
-        if ((action === "end" || /^(结束|结束面试|到此为止|end)$/iu.test(content))
+        if (action === "reveal" && session.currentQuestionState && session.currentQuestionState !== "unanswered") {
+          throw new HttpError(409, "本题已经作答或查看过答案");
+        }
+        if (action === "end"
           && session.status === "active"
-          && !messagesFor(session.id).some((message) => ["answer", "followup", "evaluation"].includes(message.kind))) {
+          && !messages.some((message) => ["answer", "followup", "evaluation"].includes(message.kind))) {
           await discardSavedSession(session.id);
           const payload = { session: { ...session, status: "completed", endedAt: new Date().toISOString() }, messages: [], discarded: true };
           emit({ type: EVENT.result, data: payload });
@@ -307,28 +329,28 @@ export default [
           return streamResponse ? { handled: true } : payload;
         }
         const prepareNext = (allowAdaptive: boolean) => prepareGeneration(session, 1, allowAdaptive);
-        // 本场已出过多少题：问满上限时 advanceInterview 会直接收尾
-        const askedCount = questionCount(session.id);
+        const askedQuestionCount = messages.filter((message) =>
+          message.kind === "question" && !(message.payload as { followup?: unknown } | null)?.followup).length;
         const result = action === "reveal"
             ? revealAnswer({ session, db })
             : session.status !== "active"
-              ? await handleInterviewFollowup({ session, text: content, piAgent, agent, onEvent: emit, signal: requestController.signal })
+              ? await handleInterviewFollowup({ session, text: content, piAgent, onEvent: emit, signal: requestController.signal })
               : action
-                ? await advanceInterview({ session, ending: action === "end", agent, listAttempts, questionCount: askedCount, prepareNext })
+                ? await advanceInterview({ session, ending: action === "end", agent, listAttempts, prepareNext, askedQuestionCount })
                 : await handleInterviewMessage({
                   session, text: content, piAgent, agent, recordAnswer, listAttempts,
-                  onEvent: emit, signal: requestController.signal, questionCount: askedCount, prepareNext,
+                  onEvent: emit, signal: requestController.signal,
                 });
 
         try {
           requestController.signal.throwIfAborted();
-          persistTurn(result.session, action ? null : (result.userText ?? content), result.messages);
+          persistTurn(result.session, action ? null : content, result.messages);
         } catch (error) {
           await result.rollbackAnswer?.();
           throw error;
         }
 
-        const payload = { session: visibleSession(result.session), messages: visibleMessages(result.session) };
+        const payload = interviewView(result.session);
         emit({ type: EVENT.result, data: payload });
         if (streamResponse) {
           if (!response.destroyed) {
@@ -349,7 +371,7 @@ export default [
         throw error;
       } finally {
         // 只有仍是自己那双才删：并发被拒的请求不该把别人的登记抹掉
-        if (interviewRuns.get(id) === requestController) interviewRuns.delete(id);
+        if (interviewRuns.get(id) === run) interviewRuns.delete(id);
         sessionLocks.delete(id);
       }
     },
@@ -366,13 +388,25 @@ export default [
     handler: ({ params }) => setPaused(params.id, true),
   },
   {
+    method: "POST",
+    pattern: PATTERN.interviewPresence,
+    handler: ({ params }) => {
+      const session = requireSession(params.id);
+      if (session.status !== "active") return { status: session.status, lastActiveAt: session.lastActiveAt };
+      const lastActiveAt = new Date().toISOString();
+      db.prepare("UPDATE sessions SET last_active_at=? WHERE id=?").run(lastActiveAt, session.id);
+      return { status: session.status, lastActiveAt };
+    },
+  },
+  {
     /** 停止生成：中断正在跑的这一轮模型调用，这一轮不落库、不扣分 */
     method: "POST",
     pattern: PATTERN.interviewCancel,
-    handler: ({ params }) => {
+    handler: ({ params, body }) => {
       const run = interviewRuns.get(params.id);
-      run?.abort(new Error("已取消本次 AI 处理"));
-      return { cancelled: Boolean(run) };
+      if (!run?.turnId || run.turnId !== body.turnId) return { cancelled: false };
+      run.controller.abort(new Error("已取消本次 AI 处理"));
+      return { cancelled: true };
     },
   },
   {
@@ -511,10 +545,10 @@ function setPaused(id: string, resume: boolean) {
   // pausedAt 理论上不会为空，真遇到就按「本次暂停 0 毫秒」处理，不能把 now 当成起点加进去
   const pausedAtMs = session.pausedAt ? new Date(session.pausedAt).getTime() : now;
   const next = resume
-    ? { ...session, status: "active", pausedAt: null, pausedMs: Number(session.pausedMs ?? 0) + Math.max(0, now - pausedAtMs) }
+    ? { ...session, status: "active", pausedAt: null, pausedMs: Number(session.pausedMs ?? 0) + Math.max(0, now - pausedAtMs), lastActiveAt: new Date(now).toISOString() }
     : { ...session, status: "paused", pausedAt: new Date(now).toISOString() };
   persistTurn(next as any, null, []);
-  return { session: visibleSession(next), messages: visibleMessages(next) };
+  return interviewView(next);
 }
 
 async function discardSavedSession(id: string) {

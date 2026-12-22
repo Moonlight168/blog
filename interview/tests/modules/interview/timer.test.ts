@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { elapsedMs, expired, remainingMs, type TimedSession } from "../../../server/modules/interview/timer.ts";
+import { timerLabel } from "../../../shared/timer.ts";
 
 const START = "2026-09-12T10:00:00.000Z";
 const at = (offsetMinutes: number): number => new Date(Date.parse(START) + offsetMinutes * 60_000).getTime();
@@ -61,4 +62,16 @@ test("缺省 pausedMs / pausedAt 按未暂停处理", () => {
   const legacy = { startedAt: START, durationMinutes: 30, status: "active" };
   assert.equal(elapsedMs(legacy, at(10)), 10 * 60_000);
   assert.equal(expired(legacy, at(10)), false);
+});
+
+test("会话掉线后停在最后一次在线时间，已完成的场次停在结束时间", () => {
+  const lastActiveAt = new Date(at(12)).toISOString();
+  assert.equal(elapsedMs(session({ lastActiveAt }), at(12) + 10_000), 730_000);
+  assert.equal(elapsedMs(session({ lastActiveAt }), at(3600)), 12 * 60_000);
+  assert.equal(elapsedMs(session({ status: "completed", lastActiveAt, endedAt: new Date(at(15)).toISOString() }), at(3600)), 15 * 60_000);
+});
+
+test("显示满一小时的场次时使用小时、分钟、秒", () => {
+  assert.equal(timerLabel(3_599_000), "59:59");
+  assert.equal(timerLabel(3_603_000), "01:00:03");
 });

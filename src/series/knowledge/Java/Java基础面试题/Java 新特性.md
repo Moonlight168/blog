@@ -3,7 +3,7 @@ title: Java 版本特性
 order: 11
 ---
 
-各个版本详细说明：[Java版本演进与特性对比](blogs/java/Java版本演进与特性对比.md)
+各个版本详细说明：[Java版本演进与特性对比](/blogs/java/Java版本演进与特性对比.md)
 
 ## Java 8 有什么新特性？
 

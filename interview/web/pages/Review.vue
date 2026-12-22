@@ -23,6 +23,7 @@ const answerOpenIds = ref<string[]>([]);
 const historyOpenIds = ref<string[]>([]);
 const historyCache = ref<Record<string, HistoryEntry[]>>({});
 const historyLoadingId = ref("");
+let drawVersion = 0;
 
 const chapters = computed<Chapter[]>(() => topics.value.find((item) => item.name === series.value)?.chapters ?? []);
 
@@ -64,22 +65,34 @@ function changeSeries() {
   chapterPath.value = chapters.value[0]?.path ?? "";
 }
 
+watch(chapterPath, () => {
+  drawVersion += 1;
+  questions.value = [];
+  answerOpenIds.value = [];
+  historyOpenIds.value = [];
+  historyCache.value = {};
+  historyLoadingId.value = "";
+  loading.value = false;
+}, { flush: "sync" });
+
 async function draw() {
   if (!chapterPath.value) return message.warning("请先选择章节");
+  const version = ++drawVersion;
   loading.value = true;
   try {
     const data = await api<{ questions: ReviewQuestion[] }>(API.questionsPick, {
       method: "POST",
       body: JSON.stringify({ chapterPath: chapterPath.value, count: count.value }),
     });
+    if (version !== drawVersion) return;
     questions.value = data.questions;
     answerOpenIds.value = [];
     historyOpenIds.value = [];
     historyCache.value = {};
   } catch (error) {
-    message.error(error instanceof Error ? error.message : "抽题失败");
+    if (version === drawVersion) message.error(error instanceof Error ? error.message : "抽题失败");
   } finally {
-    loading.value = false;
+    if (version === drawVersion) loading.value = false;
   }
 }
 
@@ -102,12 +115,13 @@ async function toggleHistory(question: ReviewQuestion) {
   try {
     const data = await api<{ entries: HistoryEntry[] }>(
       `${API.questionsAnswers}?chapterPath=${encodeURIComponent(chapterPath.value)}&title=${encodeURIComponent(question.title)}`);
+    if (!questions.value.includes(question)) return;
     historyCache.value = { ...historyCache.value, [question.id]: data.entries };
     historyOpenIds.value = [...historyOpenIds.value, question.id];
   } catch (error) {
-    message.error(error instanceof Error ? error.message : "读取答题历史失败");
+    if (questions.value.includes(question)) message.error(error instanceof Error ? error.message : "读取答题历史失败");
   } finally {
-    historyLoadingId.value = "";
+    if (questions.value.includes(question) && historyLoadingId.value === question.id) historyLoadingId.value = "";
   }
 }
 

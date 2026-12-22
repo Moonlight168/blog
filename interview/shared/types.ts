@@ -40,7 +40,7 @@ export interface Focus {
   round?: number;
 }
 
-/** 当前正在面的那道题。出题时写入 session，作答后随归档一起清掉。 */
+/** 当前正在面的那道题。切题时替换，结束后保留供答疑。 */
 export interface CurrentQuestion {
   title: string;
   [key: string]: unknown;
@@ -58,6 +58,7 @@ export interface Session {
   startedAt: string;
   endedAt?: string | null;
   currentQuestion?: CurrentQuestion | null;
+  currentQuestionState?: "unanswered" | "answered" | "viewed";
   completedCount?: number;
   skillSnapshot?: string;
   resumeExcerpt?: string;
@@ -72,6 +73,7 @@ export interface Session {
   pausedAt?: string | null;
   /** 历史累计暂停毫秒数，超时判定与倒计时都要扣除 */
   pausedMs?: number;
+  lastActiveAt?: string | null;
 }
 
 export interface Message {
@@ -141,6 +143,7 @@ export interface SessionRow {
   paper_index: number;
   paused_at: string | null;
   paused_ms: number;
+  last_active_at?: string | null;
 }
 
 export interface MessageRow {
@@ -180,6 +183,14 @@ export interface QuestionRow {
   updated_at: string;
 }
 
+/** 本场进度的一行：题目状态（已作答带得分与模型点评、直接查看答案、跳过） */
+export interface SessionProgressItem {
+  title: string;
+  status: "answered" | "viewed" | "skipped";
+  score?: number;
+  comment?: string;
+}
+
 /**
  * 出题前临时挂在 session 上的几样东西 —— 不落库，只在这一轮里传给提示词。
  * 见 context.ts 的 prepareGeneration。
@@ -191,6 +202,7 @@ export type SessionWithFocus = Session & {
   nextFocus?: Focus;
   nextFocuses?: Focus[];
   resumeSnippet?: string;
+  progress?: SessionProgressItem[];
 };
 
 export interface InterviewSettings {

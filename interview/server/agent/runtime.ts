@@ -29,7 +29,7 @@ export interface RunInput {
   text: string;
   signal?: AbortSignal;
   onEvent?: (event: TurnEvent) => void;
-  /** 面试已结束时的答疑：只看文本回复，忽略任何评分提交 */
+  /** 当前题已处理或面试已结束时的答疑。 */
   followupOnly?: boolean;
 }
 
@@ -96,7 +96,7 @@ export class InterviewChatAgent {
       renderPrompt("chat/input#2", { v1: question?.prompt || question?.title || "无" }),
       renderPrompt("chat/input#3", { v1: question?.standardAnswer || "无" }),
       renderPrompt("chat/input#4", { v1: text }),
-      ...(followupOnly ? [renderPrompt("chat/input#5")] : []),
+      ...(followupOnly ? [renderPrompt(session.status === "completed" ? "chat/input#5" : "chat/input#6")] : []),
     ].join("\n");
 
     // 把中断信号与总超时一起交给 pi —— 它从 Context 里读 abortSignal。

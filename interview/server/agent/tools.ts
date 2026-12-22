@@ -22,6 +22,7 @@ export interface ExecToolContext {
 export interface Evaluation {
   score: number;
   comment: string;
+  correctedStandardAnswer?: string;
 }
 
 export interface BuildToolsOptions {
@@ -37,14 +38,19 @@ export function buildTools({ onSubmitEvaluation }: BuildToolsOptions): AgentHarn
     parameters: Type.Object({
       score: Type.Number({ minimum: 0, maximum: 100, description: "按 prompts/interviewer.md 的评分标准给 0-100" }),
       comment: Type.String({ minLength: 1, maxLength: 2_000, description: "点评要短且有用：第一句给结论（答到什么程度、最关键的问题），随后最多 2 条具体改进，每条一句话；不重复题目、不复述原话、不重抄标准答案、不写空泛鼓励" }),
+      correctedStandardAnswer: Type.Optional(Type.String({
+        minLength: 1, maxLength: 2_000,
+        description: "仅在候选人明确纠正了题目前提时填写。提供可直接替换原答案的通用参考答案，沿用答案排版，不代候选人补造经历。",
+      })),
     }),
     execute: async (
       _toolCallId: string,
-      params: { score: number; comment: string },
+      params: Evaluation,
     ) => {
       onSubmitEvaluation({
         score: Math.max(0, Math.min(100, Number(params.score))),
         comment: String(params.comment).trim(),
+        ...(params.correctedStandardAnswer?.trim() ? { correctedStandardAnswer: params.correctedStandardAnswer.trim() } : {}),
       });
       return { content: [{ type: "text" as const, text: "点评已记录" }], details: {} };
     },

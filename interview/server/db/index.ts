@@ -42,7 +42,7 @@ export function openDatabase(file: string): Db {
       jd_path TEXT NOT NULL DEFAULT '', jd_excerpt TEXT NOT NULL DEFAULT '',
       resume_focus TEXT NOT NULL DEFAULT 'skill',
       paper_questions TEXT NOT NULL DEFAULT '[]', paper_index INTEGER NOT NULL DEFAULT 0,
-      paused_at TEXT, paused_ms INTEGER NOT NULL DEFAULT 0
+      paused_at TEXT, paused_ms INTEGER NOT NULL DEFAULT 0, last_active_at TEXT
     );
     CREATE TABLE IF NOT EXISTS messages (
       id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL, role TEXT NOT NULL,
@@ -77,6 +77,14 @@ export function openDatabase(file: string): Db {
   if (!columns.has("paused_at")) db.exec("ALTER TABLE sessions ADD COLUMN paused_at TEXT");
   if (!columns.has("paused_ms")) db.exec("ALTER TABLE sessions ADD COLUMN paused_ms INTEGER NOT NULL DEFAULT 0");
   if (!columns.has("settings")) db.exec("ALTER TABLE sessions ADD COLUMN settings TEXT");
+  if (!columns.has("last_active_at")) db.exec(`
+    BEGIN IMMEDIATE;
+    ALTER TABLE sessions ADD COLUMN last_active_at TEXT;
+    UPDATE sessions SET last_active_at = MAX(started_at, COALESCE(
+      (SELECT MAX(created_at) FROM messages WHERE session_id = sessions.id), started_at
+    )) WHERE status = 'active';
+    COMMIT;
+  `);
   const attemptColumns = new Set(db.prepare("PRAGMA table_info(attempts)").all().map((row) => String(row.name)));
   if (!attemptColumns.has("archive_status")) db.exec("ALTER TABLE attempts ADD COLUMN archive_status TEXT");
   if (!attemptColumns.has("attempt_key")) db.exec("ALTER TABLE attempts ADD COLUMN attempt_key TEXT");
@@ -108,24 +116,25 @@ export function rowToSession(row: SessionRow | undefined | null): Session | null
     resumeFocus: normalizeResumeFocus(row.resume_focus),
     paperQuestions: JSON.parse(row.paper_questions || "[]"), paperIndex: row.paper_index ?? 0,
     settings: row.settings ? JSON.parse(row.settings) : undefined,
-    pausedAt: row.paused_at ?? null, pausedMs: row.paused_ms ?? 0,
+    pausedAt: row.paused_at ?? null, pausedMs: row.paused_ms ?? 0, lastActiveAt: row.last_active_at ?? null,
   };
 }
 
 export function saveSession(db: Db, session: Session): void {
   db.prepare(`INSERT INTO sessions
-    (id,resume_path,series,chapter_path,mode,duration_minutes,status,started_at,ended_at,current_question,completed_count,skill_snapshot,resume_excerpt,jd_path,jd_excerpt,resume_focus,paper_questions,paper_index,paused_at,paused_ms,settings)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+    (id,resume_path,series,chapter_path,mode,duration_minutes,status,started_at,ended_at,current_question,completed_count,skill_snapshot,resume_excerpt,jd_path,jd_excerpt,resume_focus,paper_questions,paper_index,paused_at,paused_ms,settings,last_active_at)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
     ON CONFLICT(id) DO UPDATE SET status=excluded.status,ended_at=excluded.ended_at,current_question=excluded.current_question,
       completed_count=excluded.completed_count,paper_index=excluded.paper_index,
-      paused_at=excluded.paused_at,paused_ms=excluded.paused_ms`)
+      paused_at=excluded.paused_at,paused_ms=excluded.paused_ms,
+      last_active_at=MAX(COALESCE(sessions.last_active_at,''), COALESCE(excluded.last_active_at,''))`)
     .run(session.id, session.resumePath, session.series, session.chapterPath, session.mode, session.durationMinutes,
       session.status, session.startedAt, session.endedAt ?? null, JSON.stringify(session.currentQuestion ?? null),
       session.completedCount ?? 0, session.skillSnapshot ?? "", session.resumeExcerpt ?? "",
       session.jdPath ?? "", session.jdExcerpt ?? "",
       normalizeResumeFocus(session.resumeFocus),
       JSON.stringify(session.paperQuestions ?? []), session.paperIndex ?? 0,
-      session.pausedAt ?? null, session.pausedMs ?? 0, JSON.stringify(session.settings) ?? null);
+      session.pausedAt ?? null, session.pausedMs ?? 0, JSON.stringify(session.settings) ?? null, session.lastActiveAt ?? null);
 }
 
 export function addMessage(db: Db, sessionId: string, message: Message): void {

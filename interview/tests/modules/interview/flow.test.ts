@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { advanceInterview, handleInterviewFollowup, handleInterviewMessage } from "../../../server/modules/interview/flow.ts";
+import { advanceInterview, handleInterviewFollowup, handleInterviewMessage, revealAnswer } from "../../../server/modules/interview/flow.ts";
 import { makeSession } from "../../helpers/factories.ts";
 import type { Evaluation, SessionWithFocus } from "../../../shared/types.ts";
 
@@ -106,6 +106,29 @@ test("一条消息就是一次回答：立刻点评，并给出标准答案", as
   assert.equal(result.session.completedCount, 1);
 });
 
+test("同一题只计一次分，作答后不能再新增查看答案记录", async () => {
+  const { engine, calls } = makeEngine();
+  const target = session();
+  await engine.handle(target, "第一次作答");
+  await engine.handle(target, "补充作答");
+  assert.equal(target.completedCount, 1);
+  assert.equal(calls.filter((call) => call === "archive").length, 1);
+  assert.throws(() => revealAnswer({ session: target, db: {} }), /已经/);
+});
+
+test("题目前提被纠正时，历史和答案气泡使用通用参考答案", async () => {
+  let savedAnswer: unknown;
+  const result = await handleInterviewMessage({
+    session: session(), text: "我实际只参与联调",
+    piAgent: { run: async () => ({ action: "answer", evaluation: {
+      score: 80, comment: "按联调职责评分", correctedStandardAnswer: "先核对双方请求和响应。",
+    } }) },
+    recordAnswer: async ({ question }: { question: { standardAnswer: string } }) => { savedAnswer = question.standardAnswer; },
+  });
+  assert.equal(savedAnswer, "先核对双方请求和响应。");
+  assert.equal(result.messages.find((message) => message.kind === "answer")?.content, savedAnswer);
+});
+
 test("说「不知道」和普通回答走同一条路，只是分数低", async () => {
   const { engine, calls } = makeEngine({ evaluateResult: { score: 0, comment: "这题没答上来，正常" } });
   const result = await engine.handle(session(), "这个不太清楚");
@@ -132,38 +155,15 @@ test("追问只答疑，不点评不归档", async () => {
   assert.equal(result.session.completedCount, undefined);
 });
 
-test("追问记录前把零散原话整理成完整问句", async () => {
+test("作答前的追问直接答疑，省去整理原话的模型调用", async () => {
   const result = await handleInterviewMessage({
     session: session(),
     text: "那 G1 和 CMS 有啥区别",
     piAgent: { async run() { return { action: "followup", reply: "回收流程不同" }; } },
-    agent: { async normalizeFollowup() { return "G1 和 CMS 的回收流程有什么区别？"; } },
+    agent: { async normalizeFollowup() { assert.fail("追问原话不需要模型改写"); } },
   });
 
-  assert.equal(result.userText, "G1 和 CMS 的回收流程有什么区别？");
-  assert.deepEqual(result.messages.map((m) => m.kind), ["followup"]);
-});
-
-test("整理追问失败时保留原话", async () => {
-  const result = await handleInterviewMessage({
-    session: session(),
-    text: "原话",
-    piAgent: { async run() { return { action: "followup", reply: "答" }; } },
-    agent: { async normalizeFollowup() { throw new Error("模型失败"); } },
-  });
-
-  assert.equal(result.userText, "原话");
-});
-
-test("结束后的追问也整理后记录", async () => {
-  const result = await handleInterviewFollowup({
-    session: session({ status: "completed" }),
-    text: "刚才那题再讲讲",
-    piAgent: { async run() { return { action: "followup", reply: "答" }; } },
-    agent: { async normalizeFollowup() { return "刚才那道题的解题思路能再讲一遍吗？"; } },
-  });
-
-  assert.equal(result.userText, "刚才那道题的解题思路能再讲一遍吗？");
+  assert.equal(result.messages[0].content, "回收流程不同");
 });
 
 test("面试结束后仍可追问：只答疑，不评分也不归档", async () => {
@@ -240,16 +240,6 @@ test("按钮：结束会带上本场逐题得分生成总评", async () => {
   assert.deepEqual(engine.listAttempts("s1"), attempts, "总评必须能拿到真实得分，否则只能是废话");
 });
 
-test("字面兜底：直接打「下一题」「结束」仍然有效，不会被当成回答", async () => {
-  const next = makeEngine();
-  await next.engine.handle(session(), "下一题");
-  assert.deepEqual(next.calls, ["generateQuestion"], "打字「下一题」不能走回答分支");
-
-  const end = makeEngine();
-  await end.engine.handle(session(), "结束");
-  assert.deepEqual(end.calls, ["listAttempts:s1", "summarize"]);
-});
-
 test("归档失败时不产出点评，且不切题", async () => {
   const { engine, calls } = makeEngine({ archiveError: new Error("write failed") });
   const target = session();
@@ -283,4 +273,36 @@ test("模型拒绝追问时才读取下一个计划考点", async () => {
   assert.deepEqual(calls, ["检查追问", "使用计划"]);
   assert.match(result.messages[0].content, /ArrayList/);
   assert.equal((result.messages[0].payload as { category: string }).category, "Java / 集合");
+});
+
+test("模型判断问得差不多时自动结束本场并生成总评", async () => {
+  const calls: string[] = [];
+  const result = await advanceInterview({
+    session: session({ mode: "jd", chapterPath: "" }), ending: false, askedQuestionCount: 2,
+    listAttempts: () => [{ title: "第一题？", score: 80, comment: "不错" }],
+    prepareNext: async () => { calls.push("prepare"); },
+    agent: {
+      async generateQuestion(args: { allowEnd?: boolean }) { calls.push(`generate:${args.allowEnd}`); return { ended: true, reason: "简历问完" }; },
+      async summarize() { calls.push("summarize"); return "本场总评"; },
+    },
+  });
+
+  assert.equal(result.session.status, "completed");
+  assert.ok(result.session.endedAt, "自动结束也要记录结束时间");
+  assert.deepEqual(result.messages.map((message) => message.kind), ["summary"]);
+  assert.equal(result.messages[0].content, "本场总评");
+  assert.deepEqual(calls, ["prepare", "generate:true", "summarize"]);
+});
+
+test("未问满 2 题或编码面试不向模型开放自动结束", async () => {
+  const seen: boolean[] = [];
+  await advanceInterview({
+    session: session({ mode: "jd", chapterPath: "" }), ending: false, askedQuestionCount: 1,
+    agent: { async generateQuestion(args: { allowEnd?: boolean }) { seen.push(Boolean(args.allowEnd)); return { ...QUESTION }; } },
+  });
+  await advanceInterview({
+    session: session({ mode: "coding", chapterPath: "" }), ending: false, askedQuestionCount: 5,
+    agent: { async generateQuestion(args: { allowEnd?: boolean }) { seen.push(Boolean(args.allowEnd)); return { ...QUESTION }; } },
+  });
+  assert.deepEqual(seen, [false, false]);
 });

@@ -346,7 +346,6 @@ export default defineUserConfig({
     lang: "zh-CN",
     theme: theme,
     port: 8888,
-
     bundler: viteBundler({
       viteOptions: {
         plugins: [offerApiPlugin],
@@ -359,6 +358,13 @@ export default defineUserConfig({
     // 路径常量统一维护在项目根 .env 的 ANSWER_HISTORY_REL,只在文档里参考使用。
 
     plugins: [
+        {
+            name: "exclude-private-pages",
+            extendsMarkdown(_markdown, app) {
+                // VuePress creates pages after this hook. Use the actual app mode.
+                if (app.env.isBuild) app.options.pagePatterns.push("!private/**");
+            },
+        },
         registerComponentsPlugin({
             componentsDir: componentsDir
         }),

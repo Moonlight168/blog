@@ -1,4 +1,5 @@
 /** 列表卡片和详情头部共用这些格式化，避免两处显示不一致。 */
+import { elapsedMs, type InterviewTiming } from "../../shared/timer.ts";
 
 /** Java + Java/JVM.md → Java-JVM */
 export function topicLabel(series: string, chapterPath: string) {
@@ -84,10 +85,8 @@ export const SCORE_BANDS: ScoreBand[] = [
   { min: 0, range: "0", label: "完全没答", hint: "没有可评估的回答，例如只说不会" },
 ];
 
-export function elapsedLabel(session: { startedAt: string; endedAt?: string | null; pausedAt?: string | null; pausedMs?: number }): string {
-  const stop = session.endedAt ?? session.pausedAt;
-  const milliseconds = (stop ? Date.parse(stop) : Date.now()) - Date.parse(session.startedAt) - (session.pausedMs ?? 0);
-  const minutes = Math.max(0, Math.floor(milliseconds / 60_000));
+export function elapsedLabel(session: InterviewTiming): string {
+  const minutes = Math.floor(elapsedMs(session) / 60_000);
   if (minutes < 1) return "不足 1 分钟";
   const hours = Math.floor(minutes / 60);
   return [hours ? `${hours} 小时` : "", minutes % 60 ? `${minutes % 60} 分钟` : ""].filter(Boolean).join(" ");

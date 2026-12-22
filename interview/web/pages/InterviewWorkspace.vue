@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, h, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { interviewCommand } from "../../shared/questions.ts";
+import { elapsedMs, PRESENCE_INTERVAL_MS, timerLabel } from "../../shared/timer.ts";
 import { NButton, NRadioButton, NRadioGroup, NCard, NEmpty, NInput, NModal, NSelect, NSpin, NSwitch, NTag, useMessage } from "naive-ui";
 import { api, apiStream } from "../api";
 import { renderMarkdown } from "../lib/markdown";
@@ -7,7 +9,7 @@ import { SILENT_PEAK_THRESHOLD, findSystemDefaultInput, peakAmplitude, stripDefa
 import type { Chapter, Message, ResumeFocus, Session, TopicSeries } from "../../shared/types.ts";
 import { API } from "../../shared/routes.ts";
 import { useSpeechSynthesis } from "../composables/useSpeechSynthesis";
-import { jobLabel } from "../lib/format";
+import { jobLabel, personLabel } from "../lib/format";
 import { EVENT } from "../../shared/events.ts";
 import ChatJumps from "../components/ChatJumps.vue";
 import OptimizeText from "../components/OptimizeText.vue";
@@ -16,10 +18,11 @@ const toast = useMessage();
 // 模型输出一律按 markdown 渲染（含中文紧贴加粗的处理，见 web/markdown.ts）
 const loading = ref(true);
 const sending = ref(false);
+const starting = ref(false);
 /** 哪个按钮触发的请求：加载动画要回自己那个按钮，不能都挂在「发送」上 */
 const pendingAction = ref<"" | "next" | "end" | "reveal" | "send">("");
 const aiStage = ref("");
-const activeRequest = ref<AbortController | null>(null);
+const activeRequest = ref<{ turnId: string; controller: AbortController } | null>(null);
 /** 用户点了「停止生成」：等待服务端收尾的轮询要停下来 */
 const stopRequested = ref(false);
 const resumeDir = ref("");
@@ -71,6 +74,9 @@ const draft = ref("");
 const chat = ref<HTMLElement>();
 const now = ref(Date.now());
 let timer: number | undefined;
+let presenceTimer: number | undefined;
+let presenceInFlight = false;
+let disposed = false;
 
 const chapters = computed<Chapter[]>(() => topics.value.find((item) => item.name === series.value)?.chapters ?? []);
 const MODE_OPTIONS = [
@@ -80,7 +86,11 @@ const MODE_OPTIONS = [
 const practiceModeOptions = [...MODE_OPTIONS, { label: "简历问答", value: "jd" }];
 const selectedMode = computed(() => full.value && mode.value === "jd" ? "interview" : mode.value);
 const jdMode = computed(() => selectedMode.value === "jd");
-const selectedJob = computed(() => jobLabel(jdPath.value) === "简历深挖" ? "" : jdPath.value);
+const selectedJob = computed(() => {
+  const path = session.value && !finished.value ? session.value.jdPath ?? "" : jdPath.value;
+  return jobLabel(path) === "简历深挖" ? "" : path;
+});
+const displayJobOptions = computed(() => withSessionOption(jdOptions.value, selectedJob.value, jobLabel(selectedJob.value)));
 const showResumeFocus = computed(() => !full.value && jdMode.value && !selectedJob.value);
 const showProjectFocus = computed(() => showResumeFocus.value && resumeFocus.value === "project");
 const showKnowledgeScope = computed(() => !full.value && !jdMode.value && !["hr", "coding"].includes(selectedMode.value));
@@ -99,18 +109,35 @@ const sessionTitle = computed(() => {
   const current = session.value;
   if (!current) return "等待开始";
   if (current.settings?.full) return current.jdPath ? `完整模拟 · ${jobLabel(current.jdPath)}` : "完整模拟";
+  if (current.mode === "jd" && current.jdPath && jobLabel(current.jdPath) !== "简历深挖") {
+    return `岗位定制 · ${jobLabel(current.jdPath)}`;
+  }
   const chapter = current.chapterPath ? (current.chapterPath.split("/").at(-1)?.replace(".md", "") ?? "") : "";
   if (chapter) return `${current.series} · ${chapter}`;
   return current.mode === "jd" ? current.series : `${current.series} · 全部`;
 });
 // 简历按一级子目录（每个人一个目录）分组，先选目录再看该目录下的简历
 const resumeGroups = computed(() => [...new Set(resumes.value.map((item) => item.dir))]);
+const displayResumePath = computed(() => session.value && !finished.value ? session.value.resumePath : resumePath.value);
+const displayResumeGroup = computed(() => session.value && !finished.value
+  ? resumes.value.find((item) => item.path === displayResumePath.value)?.dir || personLabel(displayResumePath.value)
+  : resumeGroup.value);
+const displayResumeGroups = computed(() => withSessionOption(
+  resumeGroups.value.map((name) => ({ label: name, value: name })), displayResumeGroup.value, displayResumeGroup.value,
+));
 const visibleResumes = computed(() => (resumeGroup.value ? resumes.value.filter((item) => item.dir === resumeGroup.value) : resumes.value));
 // 只列 HTML 简历本体，显示名去掉后缀（如「张三-Java后端(AI应用)-27届」）
 const visibleResumeOptions = computed(() => visibleResumes.value.map((item) => ({
   label: (item.name.split("/").slice(1).join("/") || item.name).replace(/\.[^.]+$/, ""),
   value: item.path,
 })));
+const displayResumeOptions = computed(() => withSessionOption(visibleResumeOptions.value, displayResumePath.value,
+  displayResumePath.value?.split(/[\\/]/).pop()?.replace(/\.[^.]+$/, "") ?? ""));
+
+function withSessionOption(options: { label: string; value: string }[], value: string, label: string) {
+  if (!session.value || finished.value || !value || options.some((option) => option.value === value)) return options;
+  return [...options, { value, label: label || value }];
+}
 
 /** 目录变化或重扫后，保证「目录」和「已选简历」都落在有效值上；preferred 是要优先恢复的简历。 */
 function syncResumeSelection(preferred?: string) {
@@ -144,18 +171,11 @@ const active = computed(() => session.value?.status === "active");
 const paused = computed(() => session.value?.status === "paused");
 /** 已结束（既不是进行中也不是暂停中）；localStorage 清理与「开始新面试」都只看它 */
 const finished = computed(() => !!session.value && !active.value && !paused.value);
-/** 配置面板在会话存活期间一律锁住——暂停只是停表，不代表可以换简历和章节 */
-const locked = computed(() => active.value || paused.value);
+/** 左侧在结束后用于配置下一场，右侧仍保留本场记录。 */
+const locked = computed(() => active.value || paused.value || starting.value);
 const statusText = computed(() => (active.value ? "进行中" : paused.value ? "已暂停" : "已结束"));
 const statusType = computed(() => (active.value ? "success" : paused.value ? "warning" : "default"));
-const timerText = computed(() => {
-  const current = session.value;
-  if (!current) return "00:00";
-  const stop = current.endedAt ?? current.pausedAt;
-  const elapsed = (stop ? Date.parse(stop) : now.value) - Date.parse(current.startedAt) - (current.pausedMs ?? 0);
-  const seconds = Math.max(0, Math.floor(elapsed / 1000));
-  return [Math.floor(seconds / 60), seconds % 60].map((value) => String(value).padStart(2, "0")).join(":");
-});
+const timerText = computed(() => timerLabel(session.value ? elapsedMs(session.value, now.value) : 0));
 
 async function loadBootstrap() {
   loading.value = true;
@@ -665,12 +685,17 @@ const previewOpen = ref(false);
 const previewText = ref("");
 const previewLoading = ref(false);
 async function openPreview() {
-  if (!resumePath.value) return toast.warning("请先选择简历");
+  if (!finished.value && session.value?.resumeExcerpt) {
+    previewText.value = session.value.resumeExcerpt;
+    previewOpen.value = true;
+    return;
+  }
+  if (!displayResumePath.value) return toast.warning("请先选择简历");
   previewLoading.value = true;
   try {
     const data = await api<{ markdown: string; chars: number }>(API.resumesPreview, {
       method: "POST",
-      body: JSON.stringify({ path: resumePath.value }),
+      body: JSON.stringify({ path: displayResumePath.value }),
     });
     previewText.value = data.markdown;
     previewOpen.value = true;
@@ -746,15 +771,24 @@ async function restore() {
     // 上次切后台或关页面时自动暂停的：回到页面直接续上，不让用户再点「继续」
     if (data.session.status !== "paused") localStorage.removeItem(AUTO_PAUSED_KEY);
     else if (localStorage.getItem(AUTO_PAUSED_KEY) === data.session.id) {
-      const resumed = await api<{ session: Session }>(API.interviewResume(data.session.id), { method: "POST" }).catch(() => null);
-      if (resumed) { session.value = resumed.session; localStorage.removeItem(AUTO_PAUSED_KEY); }
+      const resumed = await api<{ session: Session; messages: Message[] }>(API.interviewResume(data.session.id), { method: "POST" }).catch(() => null);
+      if (resumed) {
+        session.value = resumed.session;
+        messages.value = resumed.messages;
+        localStorage.removeItem(AUTO_PAUSED_KEY);
+      }
     }
     // 恢复的历史消息不算「新消息」，把水位抬到最新一条，避免一刷新就自动念旧题
     spokenThrough.value = messages.value.at(-1)?.id ?? 0;
+    if (finished.value) {
+      localStorage.removeItem("interview-session");
+      await scrollBottom("auto");
+      return;
+    }
     // 面板跟着进行中的会话走，否则显示的是上次的选择、和当前面试对不上
     full.value = data.session.settings?.full ?? false;
     mode.value = data.session.mode;
-    jdPath.value = data.session.jdPath ?? "";
+    jdPath.value = jobs.value.some((job) => job.path === data.session.jdPath) ? data.session.jdPath ?? "" : "";
     resumeFocus.value = data.session.resumeFocus ?? "skill";
     if (showKnowledgeScope.value) {
       series.value = data.session.series;
@@ -795,32 +829,44 @@ async function syncMessages(): Promise<boolean> {
 }
 
 async function start() {
+  if (sending.value || locked.value) return;
   if (!resumePath.value) return toast.warning("请先选择简历");
   // 岗位定制与人事面试都不用手选章节，这两项空着也能开
   // 章节可以留空（= 全部），这时不需要拦
   if (showKnowledgeScope.value && !series.value) return toast.warning("请先选好知识分类");
+  starting.value = true;
   sending.value = true;
   try {
     const data = await api<{ session: Session; messages: Message[] }>(API.interviews, { method: "POST", body: JSON.stringify({ resumePath: resumePath.value, series: showKnowledgeScope.value ? series.value : "", chapterPath: showKnowledgeScope.value ? chapterPath.value : "", mode: selectedMode.value, settings: settings.value, jdPath: full.value || jdMode.value ? selectedJob.value : "", resumeFocus: showResumeFocus.value ? resumeFocus.value : undefined }) });
+    cancelCapture();
+    stopSpeak();
+    draft.value = "";
     session.value = data.session; messages.value = data.messages;
     localStorage.setItem("interview-session", data.session.id);
     // 新开一场：水位归零，第一条提问才会自动朗读
     spokenThrough.value = 0;
     await scrollBottom();
   } catch (error) { toast.error((error as Error).message); }
-  finally { sending.value = false; }
+  finally { starting.value = false; sending.value = false; }
 }
 
 /** 服务端已经写下这条消息之后的新内容，说明这一轮落库完成 */
-function hasNewMessages(messages: Message[], lastMessageId: number) {
-  return messages.some((item) => (item.id ?? 0) > lastMessageId);
+function hasNewMessages(messages: Message[], lastMessageId: number, sentContent: string, questionMessageId?: number) {
+  if (!sentContent) return messages.some((item) => (item.id ?? 0) > lastMessageId);
+  let currentQuestionId: number | undefined;
+  for (const item of messages) {
+    if (item.kind === "question") currentQuestionId = item.id;
+    if ((questionMessageId === undefined || questionMessageId === currentQuestionId)
+      && (item.id ?? 0) > lastMessageId && item.role === "user" && item.content === sentContent) return true;
+  }
+  return false;
 }
 
 /**
  * 手机切后台、锁屏会掐断连接，但服务端不会跟着停：这一轮仍会跑完并落库。
  * 这里等它写完再把服务端记录拉回来，用户不用重发，也不会看到「网络中断」。
  */
-async function waitForServerTurn(lastMessageId: number): Promise<boolean> {
+async function waitForServerTurn(lastMessageId: number, sentContent: string, questionMessageId?: number): Promise<boolean> {
   aiStage.value = "连接中断，正在等服务端把这一轮处理完…";
   // 3 秒一次；页面在后台时定时器会被节流，回到前台会自然继续查
   for (let attempt = 0; attempt < 40; attempt += 1) {
@@ -828,7 +874,7 @@ async function waitForServerTurn(lastMessageId: number): Promise<boolean> {
     const id = session.value?.id;
     if (!id) return false;
     const data = await api<{ session: Session; messages: Message[] }>(API.interview(id)).catch(() => null);
-    if (data && hasNewMessages(data.messages, lastMessageId)) {
+    if (data && hasNewMessages(data.messages, lastMessageId, sentContent, questionMessageId)) {
       session.value = data.session;
       messages.value = data.messages;
       if (!["active", "paused"].includes(data.session.status)) localStorage.removeItem("interview-session");
@@ -843,10 +889,13 @@ async function waitForServerTurn(lastMessageId: number): Promise<boolean> {
 /** 停止生成：先让服务端中断这一轮，再断本地的流；顺序反了服务端会把结果写完 */
 async function stopGenerating() {
   const id = session.value?.id;
-  if (!id) return;
+  const request = activeRequest.value;
+  if (!id || !request) return;
   stopRequested.value = true;
-  try { await api(API.interviewCancel(id), { method: "POST" }); } catch { /* 没在跑或已结束，本地照样断 */ }
-  activeRequest.value?.abort();
+  try {
+    await api(API.interviewCancel(id), { method: "POST", body: JSON.stringify({ turnId: request.turnId }) });
+  } catch { /* 没在跑或已结束，本地照样断 */ }
+  request.controller.abort();
 }
 
 /** 返回是否成功，调用方（如结束确认弹窗）据此决定要不要关窗。 */
@@ -857,6 +906,8 @@ async function submit(body: Record<string, unknown>, restoreDraft?: () => void) 
   let streamedText = "";
   // 失败恢复时要判断「服务端有没有写下这一轮」，所以发之前先记住当前最后一条消息
   const lastMessageId = messages.value.reduce((max, item) => Math.max(max, item.id ?? 0), 0);
+  const questionMessageId = typeof body.questionMessageId === "number" ? body.questionMessageId
+    : [...messages.value].reverse().find((item) => item.kind === "question")?.id;
   // 切后台时系统会掐断连接：记一下，失败后按「服务端还在跑」处理
   let hiddenDuringRequest = false;
   const watchVisibility = () => { if (document.visibilityState === "hidden") hiddenDuringRequest = true; };
@@ -869,9 +920,14 @@ async function submit(body: Record<string, unknown>, restoreDraft?: () => void) 
   if (localMessage) { messages.value = [...messages.value, localMessage]; void scrollBottom(); }
   try {
     aiStage.value = "AI 正在理解你的消息…";
-    activeRequest.value = body.action ? null : new AbortController();
+    const request = body.action ? null : {
+      turnId: crypto.getRandomValues(new Uint32Array(4)).join("-"),
+      controller: new AbortController(),
+    };
+    activeRequest.value = request;
     const data = await apiStream<{ session: Session; messages: Message[] }>(API.interviewMessages(session.value.id), {
-      method: "POST", body: JSON.stringify({ ...body, stream: true }), signal: activeRequest.value?.signal,
+      method: "POST", body: JSON.stringify({ ...body, questionMessageId, turnId: request?.turnId, stream: true }),
+      signal: request?.controller.signal,
     }, (event) => {
       if (event.type === EVENT.stage) {
         aiStage.value = "AI 正在处理…";
@@ -879,12 +935,6 @@ async function submit(body: Record<string, unknown>, restoreDraft?: () => void) 
       if (event.type === EVENT.tool) {
         // 工具名来自 pi：read / bash 是查资料，edit / write 是整理想法
         aiStage.value = event.name === "read" || event.name === "bash" ? "AI 正在查阅资料…" : "AI 正在整理结果…";
-      }
-      if (event.type === EVENT.user && event.content) {
-        // 追问原话整理完成：先更新用户气泡，后面再显示回答，保证顺序
-        messages.value = messages.value.map((item) =>
-          item.role === "user" && item.pending ? { ...item, content: String(event.content) } : item
-        );
       }
       if (event.type === EVENT.draft && event.content) {
         // 收到的是**增量片段**，必须拼接。早期服务端推的是累积整段、前端用赋值接，
@@ -917,12 +967,11 @@ async function submit(body: Record<string, unknown>, restoreDraft?: () => void) 
       .filter((item) => !(item.pending && item.role === "assistant"))
       .map((item) => (item.pending ? { ...item, pending: false } : item));
     // 切后台导致的断连不算失败：服务端还在跑，等它写完直接显示
-    if (hiddenDuringRequest && !activeRequest.value?.signal.aborted && await waitForServerTurn(lastMessageId)) return true;
+    if (hiddenDuringRequest && !activeRequest.value?.controller.signal.aborted && await waitForServerTurn(lastMessageId, sentContent, questionMessageId)) return true;
     toast.error((error as Error).name === "AbortError" ? "已取消本次 AI 处理" : (error as Error).message);
     // 用服务端的真实记录覆盖，界面才会和 AI 的上下文一致
     const synced = await syncMessages();
-    const saved = synced && (!sentContent
-      || messages.value.some((item) => item.role === "user" && item.content.includes(sentContent.slice(0, 12))));
+    const saved = synced && hasNewMessages(messages.value, lastMessageId, sentContent, questionMessageId);
     // 服务端没存下这条回答（或压根没连上）才把草稿还回去让用户重发，避免重复提交
     if (!saved) restoreDraft?.();
     return false;
@@ -934,16 +983,19 @@ async function send(value = draft.value) {
   if (sending.value) return;
   const content = value.trim();
   if (!content) return;
+  const command = active.value ? interviewCommand(content) : null;
+  if (command === "next") return act("next");
+  if (command === "end") { endConfirmOpen.value = true; return; }
   const previous = draft.value;
   draft.value = "";
   pendingAction.value = "send";
   try {
     const before = session.value?.completedCount ?? 0;
-    await submit({ content }, () => {
+    const submitted = await submit({ content }, () => {
       // 等待期间可能已经输入下一条消息，取消或失败时不能覆盖它。
       if (!draft.value) draft.value = previous;
     });
-    if (active.value && session.value?.settings?.autoNext && session.value.mode !== "written"
+    if (submitted && active.value && !draft.value.trim() && session.value?.settings?.autoNext && session.value.mode !== "written"
       && (session.value.completedCount ?? 0) > before) await act("next");
   } finally {
     pendingAction.value = "";
@@ -952,11 +1004,14 @@ async function send(value = draft.value) {
 
 /** 「下一题」「结束」「查看答案」是明确动作，直接告诉服务端，不经过模型判断。 */
 async function act(action: "next" | "end" | "reveal") {
-  // 当前题还没作答也没看答案就点「下一题」：先确认再跳。
-  // 不确认的话，出题请求一旦断连补显不及时，再点一次就是两道题连着蹦出来。
-  if (action === "next" && session.value?.mode !== "coding" && currentQuestionUntouched()) {
-    skipConfirmOpen.value = true;
-    return;
+  if (action === "next") {
+    const questionMessageId = [...messages.value].reverse().find((item) => item.kind === "question")?.id;
+    if (session.value?.currentQuestionState === "unanswered") {
+      skipQuestionMessageId = questionMessageId;
+      skipConfirmOpen.value = true;
+      return;
+    }
+    return executeAction(action, { questionMessageId });
   }
   return executeAction(action);
 }
@@ -964,7 +1019,7 @@ async function act(action: "next" | "end" | "reveal") {
 /** 确认跳过后真正执行切题：带 skip 标记，服务端才会放行未消费题的切题请求 */
 async function confirmSkip() {
   skipConfirmOpen.value = false;
-  return executeAction("next", { skip: true });
+  return executeAction("next", { skip: true, questionMessageId: skipQuestionMessageId });
 }
 
 async function executeAction(action: "next" | "end" | "reveal", extra: Record<string, unknown> = {}) {
@@ -973,20 +1028,15 @@ async function executeAction(action: "next" | "end" | "reveal", extra: Record<st
   if (holdingVoice.value || mediaRecorder || voiceActive || transcribing.value || pendingVoiceAudio.value) cancelCapture();
   holdingVoice.value = false;
   holdCancelArmed.value = false;
-  if (action === "next") draft.value = "";
+  const previousDraft = draft.value;
   pendingAction.value = action;
   try {
-    return await submit({ action, ...extra });
+    const done = await submit({ action, ...extra });
+    if (done && action === "next" && draft.value === previousDraft) draft.value = "";
+    return done;
   } finally {
     pendingAction.value = "";
   }
-}
-
-/** 最后一条题目之后没有任何点评或标准答案，说明这道题还悬着没人碰过 */
-function currentQuestionUntouched(): boolean {
-  const index = messages.value.map((item) => item.kind).lastIndexOf("question");
-  if (index < 0) return false;
-  return !messages.value.slice(index + 1).some((item) => !item.pending && ["answer", "evaluation"].includes(item.kind ?? ""));
 }
 
 /** 暂停 / 继续：服务端只改状态与暂停计时，不调用模型。 */
@@ -999,6 +1049,7 @@ async function togglePause() {
     const endpoint = wasPausing ? API.interviewResume(session.value.id) : API.interviewPause(session.value.id);
     const data = await api<{ session: Session; messages: Message[] }>(endpoint, { method: "POST" });
     session.value = data.session;
+    messages.value = data.messages;
     toast.success(wasPausing ? "继续面试" : "已暂停，计时停住了");
   } catch (error) { toast.error((error as Error).message); }
   finally { pausing.value = false; }
@@ -1019,8 +1070,9 @@ function pauseOnLeave() {
   pauseInFlight = (async () => {
     pausing.value = true;
     try {
-      const data = await api<{ session: Session }>(API.interviewPause(id), { method: "POST" });
+      const data = await api<{ session: Session; messages: Message[] }>(API.interviewPause(id), { method: "POST" });
       session.value = data.session;
+      messages.value = data.messages;
       autoPaused.value = true;
       localStorage.setItem(AUTO_PAUSED_KEY, id);
     } catch {
@@ -1038,16 +1090,38 @@ async function resumeOnReturn() {
   if (!autoPaused.value || !session.value) return;
   autoPaused.value = false;
   if (!paused.value) return;
+  pausing.value = true;
   try {
-    const data = await api<{ session: Session }>(API.interviewResume(session.value.id), { method: "POST" });
+    const data = await api<{ session: Session; messages: Message[] }>(API.interviewResume(session.value.id), { method: "POST" });
     session.value = data.session;
+    messages.value = data.messages;
     localStorage.removeItem(AUTO_PAUSED_KEY);
   } catch (error) { toast.error((error as Error).message); }
+  finally { pausing.value = false; }
 }
 
 function onVisibilityChange() {
   if (document.visibilityState === "hidden") pauseOnLeave();
-  else void resumeOnReturn();
+  else void resumeOnReturn().then(updatePresence);
+}
+
+async function updatePresence() {
+  const id = session.value?.id;
+  if (!id || !active.value || pausing.value || presenceInFlight || disposed || document.visibilityState === "hidden") return;
+  presenceInFlight = true;
+  try {
+    const data = await api<Pick<Session, "status" | "lastActiveAt">>(API.interviewPresence(id), { method: "POST" });
+    const current = session.value;
+    if (disposed || current?.id !== id || current.status !== "active" || pausing.value) return;
+    if (data.status === "active") {
+      if (data.lastActiveAt && (!current.lastActiveAt || data.lastActiveAt > current.lastActiveAt)) {
+        current.lastActiveAt = data.lastActiveAt;
+      }
+    } else if (!sending.value) {
+      await syncMessages();
+    }
+  } catch { /* 离线时停止续时，连接恢复后再同步 */ }
+  finally { presenceInFlight = false; }
 }
 
 /** 关页面或刷新时等不到响应，用 keepalive 把暂停请求发出去；回来时按标记直接续上 */
@@ -1060,11 +1134,15 @@ function pauseOnUnload() {
 /** 结束面试前先问一句：这场要不要留下记录。 */
 const endConfirmOpen = ref(false);
 const skipConfirmOpen = ref(false);
+let skipQuestionMessageId: number | undefined;
 const discarding = ref(false);
 
 /** 保存并结束：走正常结束流程，服务端会生成总评并写入面试历史。 */
 async function endAndSave() {
-  if (await act("end")) endConfirmOpen.value = false;
+  if (await act("end")) {
+    if (interviewCommand(draft.value) === "end") draft.value = "";
+    endConfirmOpen.value = false;
+  }
 }
 
 /** 不保存结束：直接丢弃本场会话记录，不生成总评； */
@@ -1106,17 +1184,22 @@ onMounted(async () => {
   // 必须先拿到简历/章节列表，restore() 才能把面板对齐到会话的真实选择
   await loadBootstrap();
   await restore();
+  if (disposed) return;
   timer = window.setInterval(() => {
     now.value = Date.now();
   }, 1000);
+  presenceTimer = window.setInterval(updatePresence, PRESENCE_INTERVAL_MS);
+  void updatePresence();
   document.addEventListener("visibilitychange", onVisibilityChange);
   window.addEventListener("pagehide", pauseOnUnload);
 });
 onBeforeUnmount(() => {
+  disposed = true;
+  window.clearInterval(presenceTimer);
   document.removeEventListener("visibilitychange", onVisibilityChange);
   window.removeEventListener("pagehide", pauseOnUnload);
   pauseOnLeave();
-  window.clearInterval(timer); activeRequest.value?.abort(); cancelCapture(); releaseSpace(); stopSpeak(); if (holdVoiceTimer) window.clearTimeout(holdVoiceTimer);
+  window.clearInterval(timer); activeRequest.value?.controller.abort(); cancelCapture(); releaseSpace(); stopSpeak(); if (holdVoiceTimer) window.clearTimeout(holdVoiceTimer);
 });
 </script>
 
@@ -1124,7 +1207,7 @@ onBeforeUnmount(() => {
   <div class="workspace">
     <aside class="config-panel">
       <div class="eyebrow">INTERVIEW SETUP</div>
-      <h1>配置本次面试</h1>
+      <h1>{{ finished ? "配置下一场面试" : "配置本次面试" }}</h1>
       <n-spin :show="loading">
         <div class="form-stack">
           <n-radio-group :value="full ? 'full' : 'practice'" :disabled="locked" class="interview-kind"
@@ -1132,15 +1215,15 @@ onBeforeUnmount(() => {
             <n-radio-button value="practice">专项练习</n-radio-button>
             <n-radio-button value="full">完整模拟</n-radio-button>
           </n-radio-group>
-          <template v-if="resumeGroups.length > 1">
+          <template v-if="displayResumeGroups.length > 1">
             <label>人员</label>
-            <n-select v-model:value="resumeGroup" :disabled="locked" :render-label="renderSelectLabel"
-              :options="resumeGroups.map(g => ({ label: g, value: g }))" @update:value="syncResumeSelection" />
+            <n-select :value="displayResumeGroup" :disabled="locked" :render-label="renderSelectLabel"
+              :options="displayResumeGroups" @update:value="(group: string) => { resumeGroup = group; syncResumeSelection(); }" />
           </template>
           <label>简历</label>
           <div class="inline">
-            <n-select v-model:value="resumePath" :disabled="locked" filterable :render-label="renderSelectLabel" :consistent-menu-width="false" :options="visibleResumeOptions" />
-            <n-button :disabled="!resumePath" :loading="previewLoading" @click="openPreview">预览</n-button>
+            <n-select :value="displayResumePath" @update:value="(value: string) => { resumePath = value; }" :disabled="locked" filterable :render-label="renderSelectLabel" :consistent-menu-width="false" :options="displayResumeOptions" />
+            <n-button :disabled="!displayResumePath && (finished || !session?.resumeExcerpt)" :loading="previewLoading" @click="openPreview">预览</n-button>
           </div>
           <div class="two-cols interview-fields">
             <div>
@@ -1152,7 +1235,7 @@ onBeforeUnmount(() => {
           <template v-if="full || jdMode">
             <label>目标岗位（可选）</label>
             <n-select :value="selectedJob || null" :disabled="locked" clearable filterable :placeholder="full ? '按简历综合出题' : '不选则按简历出题'"
-              :render-label="renderSelectLabel" :consistent-menu-width="false" :options="jdOptions" @update:value="(value: string | null) => { jdPath = value ?? ''; }" />
+              :render-label="renderSelectLabel" :consistent-menu-width="false" :options="displayJobOptions" @update:value="(value: string | null) => { jdPath = value ?? ''; }" />
           </template>
           <div v-if="selectedMode === 'coding' && !full" class="two-cols interview-fields">
             <div><label>练习内容</label><n-select v-model:value="codingType" :disabled="locked" :options="[{label:'算法 · Hot 100',value:'algorithm'},{label:'SQL',value:'sql'}]" /></div>
@@ -1172,8 +1255,9 @@ onBeforeUnmount(() => {
               <n-select :value="chapterPath || ALL_CHAPTERS" :disabled="locked" filterable :render-label="renderSelectLabel" :options="chapterOptions" @update:value="pickChapter" />
             </div>
           </div>
-          <n-button v-if="!session" type="primary" size="large" :loading="sending" block @click="start">开始面试</n-button>
-          <n-button v-else-if="finished" size="large" block @click="newInterview">开始新面试</n-button>
+          <n-button v-if="!session || finished" type="primary" size="large" :loading="starting" :disabled="sending" block @click="start">
+            {{ finished ? "开始新面试" : "开始面试" }}
+          </n-button>
           <details class="interview-more">
             <summary>更多设置</summary>
             <div class="form-stack">
@@ -1294,9 +1378,9 @@ onBeforeUnmount(() => {
           <div class="composer-actions">
             <n-button :class="{ 'btn-loading': pausing }" :disabled="!session || finished || sending" :loading="pausing" @click="togglePause">{{ paused ? '继续' : '暂停' }}</n-button>
             <n-button :disabled="!active || sending || pausing" @click="endConfirmOpen = true">结束</n-button>
-            <n-button v-if="!session?.settings?.full" :class="{ 'btn-loading': pendingAction === 'reveal' }" :disabled="!active || sending || pausing || !session?.currentQuestion || Boolean(session.currentQuestion?.revealed)" :loading="pendingAction === 'reveal'" @click="act('reveal')">查看答案</n-button>
+            <n-button v-if="!session?.settings?.full" :class="{ 'btn-loading': pendingAction === 'reveal' }" :disabled="!active || sending || pausing || session?.currentQuestionState !== 'unanswered'" :loading="pendingAction === 'reveal'" @click="act('reveal')">查看答案</n-button>
             <n-button :class="{ 'btn-loading': pendingAction === 'next' }" :disabled="!active || sending || pausing" :loading="pendingAction === 'next'" @click="act('next')">下一题</n-button>
-            <n-button v-if="activeRequest" type="warning" :disabled="activeRequest.signal.aborted" @click="stopGenerating">停止</n-button>
+            <n-button v-if="activeRequest" type="warning" :disabled="activeRequest.controller.signal.aborted" @click="stopGenerating">停止</n-button>
             <n-button v-else type="primary" :class="{ 'btn-loading': pendingAction === 'send' }" :disabled="!session || paused || !draft.trim() || pausing" :loading="pendingAction === 'send'" @click="send()">发送</n-button>
           </div>
         </div>

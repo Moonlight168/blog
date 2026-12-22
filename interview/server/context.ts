@@ -16,7 +16,7 @@ import { isAllowedJob, isAllowedResume } from "./infra/paths.ts";
 import { updateEnvFile } from "./infra/config/env-file.ts";
 import { readPrompt } from "./infra/prompts.ts";
 import type { Db } from "./db/index.ts";
-import type { Evaluation, Message, Session, SessionWithFocus } from "../shared/types.ts";
+import type { Evaluation, Message, Session, SessionProgressItem, SessionWithFocus } from "../shared/types.ts";
 
 export { isAllowedJob, isAllowedResume, readHistorySection, readResume, scanJobs, scanResumes, updateEnvFile };
 
@@ -42,7 +42,7 @@ export const sessionLocks = new Set<string>();
  * 手机切后台、锁屏时连接会断，但不该把这一轮丢掉：服务端继续跑完并落库，
  * 前端回到前台拉一次记录就能补上。只有显式「停止生成」走 cancel 接口才真的中断。
  */
-export const interviewRuns = new Map<string, AbortController>();
+export const interviewRuns = new Map<string, { turnId: string; controller: AbortController }>();
 
 /**
  * 正在改的文档（按「类型:文件名」）。
@@ -198,9 +198,56 @@ function chapterNameOf(session: Session): string {
  * 考点计划按「简历 + JD」（或简历 + 章节）缓存、游标跨场共享，所以每题只多一次 SQL 读。
  * 计划生成失败时留空，出题自动退回「整篇简历」的老路。
  */
+/**
+ * 本场各主题的进度（只列主线题，不含追问）：
+ * - 有作答记录：已作答（带得分与模型点评原文）
+ * - 直接查看答案：标记为视为不会
+ * - 既没作答也没查看答案：跳过（未作答）
+ */
+export function sessionProgress(sessionId: string): SessionProgressItem[] {
+  const attempts = db.prepare("SELECT question_title AS title, evaluation, revealed FROM attempts WHERE session_id=? ORDER BY id").all(sessionId)
+    .map((row) => {
+      const revealed = Number(row.revealed) === 1;
+      let score = 0;
+      let comment = "";
+      try {
+        const evaluation = JSON.parse(String(row.evaluation)) as Evaluation;
+        score = Number(evaluation?.score ?? 0);
+        comment = String(evaluation?.comment ?? "");
+      } catch { /* 坏数据按空点评处理 */ }
+      return { title: String(row.title), revealed, score, comment };
+    });
+  const questions = db.prepare("SELECT content, payload FROM messages WHERE session_id=? AND kind='question' ORDER BY id").all(sessionId)
+    .map((row) => {
+      let payload: { title?: string; followup?: boolean } | null = null;
+      try { payload = row.payload ? JSON.parse(String(row.payload)) : null; } catch { /* 坏载荷当作无标题 */ }
+      if (payload?.followup) return null;
+      return String(payload?.title ?? row.content ?? "").trim();
+    })
+    .filter((title): title is string => Boolean(title));
+  const used = new Set<number>();
+  return questions.map((title) => {
+    const normalized = normalizeTitle(title);
+    let index = attempts.findIndex((item, position) => !used.has(position) && normalizeTitle(item.title) === normalized);
+    if (index < 0) {
+      index = attempts.findIndex((item, position) => {
+        if (used.has(position)) return false;
+        const other = normalizeTitle(item.title);
+        return Boolean(other && normalized) && (other.includes(normalized) || normalized.includes(other));
+      });
+    }
+    if (index < 0) return { title, status: "skipped" };
+    used.add(index);
+    const attempt = attempts[index];
+    if (attempt.revealed) return { title: attempt.title, status: "viewed" };
+    return { title: attempt.title, status: "answered", score: attempt.score, comment: attempt.comment };
+  });
+}
+
 export async function prepareGeneration(session: Session, count = 1, allowAdaptive = true): Promise<void> {
   const target = session as SessionWithFocus;
   target.askedQuestions = askedQuestionTitles(session);
+  target.progress = count === 1 ? sessionProgress(session.id) : undefined;
   target.nextFocus = undefined;
   target.nextFocuses = undefined;
   target.resumeSnippet = undefined;
@@ -243,16 +290,6 @@ export async function prepareGeneration(session: Session, count = 1, allowAdapti
   } else {
     target.resumeSnippet = undefined;
   }
-}
-
-/**
- * 本场已经出过多少题（跳过、直接看答案的也算）。
- * completedCount 只统计答完的，跳过的题不算，用它封顶会永远封不住。
- */
-export function questionCount(sessionId: string): number {
-  const row = db.prepare("SELECT COUNT(*) AS total FROM messages WHERE session_id=? AND kind='question'")
-    .get(sessionId) as { total?: number } | undefined;
-  return Number(row?.total ?? 0);
 }
 
 export { focusPayload, rowToSession };

@@ -228,6 +228,7 @@ export function questionPayload(session: SessionWithFocus) {
   const framework = answerFramework(question?.framework) ?? undefined;
   return {
     ...focusPayload(focus),
+    ...(question?.title ? { title: question.title } : {}),
     category: chapter ? [series, chapter].filter(Boolean).join(" / ") : "",
     phase: question?.phase ?? focus?.phase,
     followup: depth > 0,

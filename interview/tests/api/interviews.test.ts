@@ -80,6 +80,33 @@ test("HTTP 暂停后继续恢复 active，并扣除暂停时间", async (t) => {
   assert.ok(Number(resumeBody.session.pausedMs) >= 5_000);
 });
 
+test("掉线的场次停在最后一次在线时间，继续时扣除离线时段", async (t) => {
+  const startedAt = new Date(Date.now() - 3_600_000).toISOString();
+  const lastActiveAt = new Date(Date.parse(startedAt) + 600_000).toISOString();
+  const row: Record<string, unknown> = { id: "stale-session", status: "active", started_at: startedAt, last_active_at: lastActiveAt };
+  DatabaseSync.statement = (sql) => {
+    if (sql.startsWith("SELECT * FROM sessions")) return { get: () => row };
+    if (sql.startsWith("INSERT INTO sessions")) return { run: (...args) => {
+      Object.assign(row, { status: args[6], paused_at: args[18], paused_ms: args[19], last_active_at: args[21] });
+    } };
+    if (sql.startsWith("UPDATE sessions SET last_active_at")) return { run: (value) => { row.last_active_at = value; } };
+    if (sql.includes("FROM messages")) return { all: () => [] };
+    throw new Error(`未预期的查询：${sql}`);
+  };
+  const base = await serveRoutes(t, routes);
+  const load = await fetch(base + API.interview("stale-session"));
+  const { session } = await load.json();
+  assert.equal(session.status, "paused");
+  assert.equal(session.pausedAt, lastActiveAt);
+  const resume = await fetch(base + API.interviewResume("stale-session"), { method: "POST" });
+  const resumed = (await resume.json()).session;
+  assert.equal(resumed.status, "active");
+  assert.ok(resumed.pausedMs >= 3_000_000);
+  const presence = await fetch(base + API.interviewPresence("stale-session"), { method: "POST" });
+  assert.equal((await presence.json()).status, "active");
+  assert.ok(String(row.last_active_at) > lastActiveAt);
+});
+
 test("作答报告保留标准答案，不向题库查询关联", async (t) => {
   DatabaseSync.statement = (sql) => {
     if (sql.startsWith("SELECT * FROM sessions")) return { get: () => ({ id: "report-test", status: "completed" }) };
@@ -210,6 +237,28 @@ test("停止生成：这一轮没在跑时也安全返回", async (t) => {
   assert.deepEqual(await response.json(), { cancelled: false });
 });
 
+test("停止生成只中断同一会话中 ID 完全匹配的请求", async (t) => {
+  const { interviewRuns } = await import("../../server/context.ts");
+  const id = "cancel-race";
+  const controller = new AbortController();
+  interviewRuns.set(id, { turnId: "turn-new", controller });
+  t.after(() => { interviewRuns.delete(id); });
+  const base = await serveRoutes(t, routes);
+  const cancel = async (turnId?: string) => {
+    const response = await fetch(base + API.interviewCancel(id), {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ turnId }),
+    });
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  assert.deepEqual(await cancel("turn-old"), { cancelled: false });
+  assert.deepEqual(await cancel(), { cancelled: false });
+  assert.equal(controller.signal.aborted, false);
+  assert.deepEqual(await cancel("turn-new"), { cancelled: true });
+  assert.equal(controller.signal.aborted, true);
+});
+
 test("面试结束后不能再点下一题，接口直接拒绝", async (t) => {
   DatabaseSync.statement = (sql) => {
     if (sql.startsWith("SELECT * FROM sessions")) return { get: () => ({
@@ -240,13 +289,58 @@ test("当前题没回答也没看答案时，不带跳过标记的「下一题�
     throw new Error(`未预期的查询：${sql}`);
   };
   const base = await serveRoutes(t, routes);
-  const response = await fetch(base + API.interviewMessages("skip-guard-test"), {
+  for (const body of [{ action: "next" }, { content: "下一题" }]) {
+    const response = await fetch(base + API.interviewMessages("skip-guard-test"), {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    assert.equal(response.status, 409);
+    assert.match(await response.text(), /跳过/);
+  }
+});
+
+test("旧页面的回答和查看答案不能操作新题，只有匹配题目 ID 的回答能评分", async (t) => {
+  const { piAgent } = await import("../../server/context.ts");
+  const originalRun = piAgent.run;
+  const scored: string[] = [];
+  piAgent.run = async ({ session }) => {
+    scored.push(session.currentQuestion?.title ?? "");
+    return { action: "answer", evaluation: { score: 85, comment: "回答准确" } };
+  };
+  t.after(() => { piAgent.run = originalRun; });
+  DatabaseSync.statement = (sql) => {
+    if (sql.startsWith("SELECT * FROM sessions")) return { get: () => ({
+      id: "question-binding", status: "active", mode: "interview",
+      current_question: JSON.stringify({ title: "第二题？", standardAnswer: "答案" }),
+    }) };
+    if (sql.includes("FROM messages")) return { all: () => [
+      { id: 20, role: "assistant", kind: "question", content: "第一题？" },
+      { id: 21, role: "assistant", kind: "question", content: "第二题？" },
+    ] };
+    if (sql.startsWith("INSERT INTO attempts")) return { run: () => ({ lastInsertRowid: 1 }) };
+    if (sql.startsWith("INSERT INTO sessions") || sql.startsWith("INSERT INTO messages")) return { run: () => {} };
+    throw new Error(`未预期的查询：${sql}`);
+  };
+  const base = await serveRoutes(t, routes);
+  const post = (body: Record<string, unknown>) => fetch(base + API.interviewMessages("question-binding"), {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ action: "next" }),
+    body: JSON.stringify(body),
   });
-  assert.equal(response.status, 409);
-  assert.match(await response.text(), /跳过/);
+  for (const body of [
+    { content: "第一题的作答", questionMessageId: 20 },
+    { action: "reveal", questionMessageId: 20 },
+    { content: "未指定题目的作答" },
+  ]) {
+    const response = await post(body);
+    assert.equal(response.status, 409);
+    assert.match(await response.text(), /题目/);
+    assert.deepEqual(scored, []);
+  }
+  const response = await post({ content: "第二题的作答", questionMessageId: 21 });
+  assert.equal(response.status, 200);
+  assert.deepEqual(scored, ["第二题？"]);
 });
 
 test("完整模拟仅在结束后公开评分和答案，暂停也不会泄露", async (t) => {
@@ -271,6 +365,7 @@ test("完整模拟仅在结束后公开评分和答案，暂停也不会泄露",
     const result = await response.text();
     assert.match(result, /题目？/);
     assert.doesNotMatch(result, /隐藏答案|隐藏点评|未来答案/);
+    assert.equal(JSON.parse(result).session.currentQuestionState, "answered");
   }
   const report = await fetch(base + API.interviewReport("full-test"));
   assert.equal(report.status, 409);

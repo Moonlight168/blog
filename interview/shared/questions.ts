@@ -18,3 +18,9 @@ export function questionLimitOf(durationMinutes: number): number {
   const byTime = Math.floor(minutes / MINUTES_PER_QUESTION);
   return Math.min(MAX_INTERVIEW_QUESTIONS, Math.max(MIN_INTERVIEW_QUESTIONS, byTime));
 }
+/** 文字快捷指令和按钮共用相同的会话动作。 */
+export function interviewCommand(text: string): "next" | "end" | null {
+  if (/^(下一题|下一个|next)$/iu.test(text.trim())) return "next";
+  if (/^(结束|结束面试|到此为止|end)$/iu.test(text.trim())) return "end";
+  return null;
+}

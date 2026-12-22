@@ -6,7 +6,7 @@ import { factsCatalogText, findProjectFact, matchProjectFact, readProjectFacts, 
 import { resumeForPrompt } from "./plan.ts";
 import { friendlyNetworkError, httpStatusHint } from "../../infra/network.ts";
 import type { ServiceConfig } from "../../infra/config/index.ts";
-import type { Focus, Session, SessionWithFocus, TopicSeries } from "../../../shared/types.ts";
+import type { Focus, Session, SessionProgressItem, SessionWithFocus, TopicSeries } from "../../../shared/types.ts";
 
 /** 目标岗位就选这个文件时，等同「简历深挖」：不注入 JD，只按简历出题 */
 const RESUME_DEEP_DIVE_NAME = "简历深挖";
@@ -263,15 +263,7 @@ export class InterviewAgent {
     return this.#chat([{ role: "system", content: system }, { role: "user", content: user }], temperature, options);
   }
 
-  /**
-   * 需要时让模型自己决定是否查阅项目事实：先只给项目目录（名字 + 一句话简介）+ 约定 JSON，
-   * 模型想查就返回 {"readProject":"项目名"}，系统注入该项目的「事实速查」段后再让它正式作答；
-   * 不查就一次调用直接返回。一次请求最多查一个项目。
-   */
-  /**
-   * 项目题强制查事实：按考点/题干命中的项目直接把该项目的「事实速查」段拼进 prompt（不让模型自己选）；
-   * 命中不到才退回「只给目录、由模型决定是否查阅」。八股题调用方不会走这里。
-   */
+  /** 按调用方给出的先后顺序，从题目或考点定位项目事实。 */
   #forceProjectFacts(session: SessionWithFocus, matchTexts: (string | undefined)[]): { fact: ProjectFact | null; facts: ProjectFact[] } {
     const facts = readProjectFacts(session.resumePath);
     if (!facts.length) return { fact: null, facts };
@@ -283,6 +275,7 @@ export class InterviewAgent {
     return { fact: null, facts };
   }
 
+  /** 答案优化时，允许模型从目录选择一份项目资料。 */
   async #jsonWithProjectFacts(system: string, user: string, temperature: number, options: any, resumePath?: string): Promise<any> {
     const facts = readProjectFacts(resumePath);
     if (!facts.length) return this.#json(system, user, temperature, options);
@@ -332,12 +325,16 @@ export class InterviewAgent {
    * 标准答案写成候选人**当场会说的第一人称口语**，不是分点笔记——行为面背要点没用，
    * 面试官要听的是你怎么把事情讲下来。
    */
-  async #generateHrQuestion({ session }: { session: SessionWithFocus }): Promise<unknown> {
-    const system = renderPrompt("interview/hr-question#system", { v1: MAX_PROSE_LINES }) + settingsPrompt(session) + wordingPrompt(session) + "\n" + renderPrompt("interview/framework#system");
+  async #generateHrQuestion({ session, allowEnd = false }: { session: SessionWithFocus; allowEnd?: boolean }): Promise<unknown> {
+    const system = renderPrompt("interview/hr-question#system", { v1: MAX_PROSE_LINES }) + settingsPrompt(session) + wordingPrompt(session) + "\n" + renderPrompt("interview/framework#system") + endPrompt(session, allowEnd, Boolean(session.adaptiveContext));
     const user = renderPrompt("interview/hr-question#user", { v1: session.jdExcerpt ? renderPrompt("interview/hr-question#user-yes", { v1: session.jdExcerpt.slice(0, 2_000) }) : "", v2: resumeBlock(session), v3: focusBlock(session.nextFocus), v4: askedBlock(session) });
 
     for (let attempt = 1; attempt <= 2; attempt += 1) {
-      const result = await this.#jsonWithProjectFacts(system, user + adaptiveInput(session), CREATIVE_TEMPERATURE, { operation: "question_hr", maxTokens: 1_800 }, session.resumePath);
+      const result = await this.#json(system, user + adaptiveInput(session) + (allowEnd ? progressBlock(session.progress) : ""), CREATIVE_TEMPERATURE, { operation: "question_hr", maxTokens: 1_800 });
+      if (allowEnd) {
+        const ended = interviewEndSignal(result);
+        if (ended) return ended;
+      }
       if (session.adaptiveContext && result.followup === false) return null;
       result.followupDepth = session.adaptiveContext?.depth ?? 0;
       result.standardAnswer = result.standardAnswer ?? result.standard_answer;
@@ -408,9 +405,9 @@ export class InterviewAgent {
     };
   }
 
-  async generateQuestion({ session }: { session: SessionWithFocus }): Promise<any> {
+  async generateQuestion({ session, allowEnd = false }: { session: SessionWithFocus; allowEnd?: boolean }): Promise<any> {
     if (session.mode === "coding" && session.settings) return this.#generateCodingQuestion(session);
-    if (session.mode === "hr") return this.#generateHrQuestion({ session });
+    if (session.mode === "hr") return this.#generateHrQuestion({ session, allowEnd });
     // 岗位定制模式没有指定章节，由模型判断这道题该归到哪个章节与分类
     const jdMode = session.mode === "jd";
     // 简历深挖：目标岗位为空或就是「简历深挖」文件，不注入 JD，只按简历板块出题
@@ -440,29 +437,20 @@ export class InterviewAgent {
     const scopedChapterNames = (catalog[0]?.chapters ?? []).map((chapter) => chapter.name).join("、");
 
     const system = renderPrompt("interview/question#system", { v1: full ? renderPrompt("interview/session-design#full-question", { mode: session.mode, phase: phase ?? "通用" }) : deepDive ? renderPrompt("interview/question#system-yes", { v1: session.resumeFocus === "mixed" ? renderPrompt("interview/resume-scope#mixed") : session.resumeFocus === "project" ? renderPrompt("interview/question#system-yes-yes") : renderPrompt("interview/question#system-yes-no") }) : renderPrompt("interview/question#system-no", { v1: jdMode ? renderPrompt("interview/question#system-no-yes", { v1: phase === "basics" ? renderPrompt("interview/question#system-no-yes-yes") : renderPrompt("interview/question#system-no-yes-no", { v1: phase === "view" ? renderPrompt("interview/question#system-no-yes-no-yes") : renderPrompt("interview/question#system-no-yes-no-no") }) }) : renderPrompt("interview/question#system-no-no", { v1: openMode ? renderPrompt("interview/question#system-no-no-yes", { v1: session.series }) : renderPrompt("interview/question#system-no-no-no") }) }), v2: difficultyGuide(session), v3: answerSceneBlock(session, phase), v4: phase === "view" ? renderPrompt("interview/question#system-yes-2") : renderPrompt("interview/question#system-no-2", { v1: skillFocus ? renderPrompt("interview/question#system-no-yes-2") : renderPrompt("interview/question#system-no-no-2") }), v5: openMode ? renderPrompt("interview/question#system-yes-3", { v1: openCatalog ? renderPrompt("interview/question#system-yes-yes-2", { v1: seriesNames.join("、"), v2: chapterCatalog }) : renderPrompt("interview/question#system-yes-no-2", { v1: scopedChapterNames ? renderPrompt("interview/question#system-yes-no-yes", { v1: scopedChapterNames }) : renderPrompt("interview/question#system-yes-no-no") }) }) : renderPrompt("interview/question#system-no-3"), v6: jdExcerpt ? renderPrompt("interview/question#system-yes-4") : "", v7: session.resumeFocus === "mixed" && deepDive ? "" : resumeScopeBlock(session), v8: session.skillSnapshot });
-    // 项目题必须查项目事实：按考点/题干命中的项目直接注入速查段，不让模型跳过这一步；
-    // 命中不到或其它题型才退回「先给项目目录，由模型决定要不要查」。
-    const projectQuestion = phase === "project"
-      || (!phase && session.mode === "interview" && session.chapterPath.split("/")[0] === "我的项目");
-    const forced = projectQuestion
-      ? this.#forceProjectFacts(session, [session.nextFocus?.anchor, session.nextFocus?.label, session.adaptiveContext?.question, session.currentQuestion?.title, session.nextFocus?.section])
-      : { fact: null, facts: [] };
-    const projectFactsText = forced.fact
-      ? `\n【项目事实 · ${forced.fact.name}】（仅用于把标准答案写准确：只引用与本题相关的部分，不要逐条照搬；不能把其中的协议名、表名、字段名、内部流程细节写进题干或标题——面试官只根据简历提问；不要提及「底稿」「材料」）\n${forced.fact.content}\n`
-      : "";
     // 顺序是有意的：模式/简历/JD 在一次会话里都不变，放前面才能命中上下文缓存；
     // 每次都变的「已问过的题」追加在最末尾，只让尾巴变化。
-    const user = renderPrompt("interview/question#user", { v1: full ? "面试方式：完整模拟\n" : jdMode ? renderPrompt("interview/question#user-yes") : renderPrompt("interview/question#user-no", { v1: openMode ? renderPrompt("interview/question#user-no-yes", { v1: session.series }) : renderPrompt("interview/question#user-no-no", { v1: session.series, v2: session.chapterPath }) }), v2: session.mode, v3: jdExcerpt && !(jdMode && session.nextFocus) ? renderPrompt("interview/question#user-yes-2", { v1: jdExcerpt }) : "", v4: resumeBlock(session) + projectFactsText, v5: focusBlock(session.nextFocus), v6: askedBlock(session) });
+    const user = renderPrompt("interview/question#user", { v1: full ? "面试方式：完整模拟\n" : jdMode ? renderPrompt("interview/question#user-yes") : renderPrompt("interview/question#user-no", { v1: openMode ? renderPrompt("interview/question#user-no-yes", { v1: session.series }) : renderPrompt("interview/question#user-no-no", { v1: session.series, v2: session.chapterPath }) }), v2: session.mode, v3: jdExcerpt && !(jdMode && session.nextFocus) ? renderPrompt("interview/question#user-yes-2", { v1: jdExcerpt }) : "", v4: resumeBlock(session), v5: focusBlock(session.nextFocus), v6: askedBlock(session) });
 
-    // 八股题（skillFocus）不提供项目资料；项目/看法/HR/通用题把项目目录给模型，由它决定要不要查阅事实
-    const factsResumePath = forced.fact ? undefined : (skillFocus ? undefined : session.resumePath);
-    const ask = (systemText: string, userText: string) => forced.fact
-      ? this.#json(systemText, userText, CREATIVE_TEMPERATURE, { operation: "question", maxTokens: 1_800 })
-      : this.#jsonWithProjectFacts(systemText, userText, CREATIVE_TEMPERATURE, { operation: "question", maxTokens: 1_800 }, factsResumePath);
     // 出题走高温，偶尔会漏字段（实测漏过 topic）。给它一次补的机会，别让整道题出不来。
     for (let attempt = 1; attempt <= 2; attempt += 1) {
-      const result = await ask(system + settingsPrompt(session) + wordingPrompt(session) + "\n" + renderPrompt("interview/framework#system"),
-        user + adaptiveInput(session));
+      const result = await this.#json(
+        system + settingsPrompt(session) + wordingPrompt(session) + "\n" + renderPrompt("interview/framework#system") + endPrompt(session, allowEnd, Boolean(session.adaptiveContext)),
+        user + adaptiveInput(session) + (allowEnd ? progressBlock(session.progress) : ""), CREATIVE_TEMPERATURE, { operation: "question", maxTokens: 1_800 },
+      );
+      if (allowEnd) {
+        const ended = interviewEndSignal(result);
+        if (ended) return ended;
+      }
       if (session.adaptiveContext && result.followup === false) return null;
       result.standardAnswer = result.standardAnswer ?? result.standard_answer;
       // 模型不一定保留反引号，代码里统一成最初那版锚点写法
@@ -472,10 +460,38 @@ export class InterviewAgent {
       const broken = !result.title?.match(/[？?]$/u) || !result.standardAnswer
         ? "模型生成的题目结构不完整"
         : (openMode && !String(result.topic ?? "").trim() ? "模型没有给出这道题归属的章节" : "");
-      if (!broken) { await this.#ensureFramework(result); return result; }
+      if (!broken) {
+        await this.#ensureFramework(result);
+        if (!skillFocus) await this.#groundProjectAnswer(session, result);
+        return result;
+      }
       if (attempt === 2) throw new Error(broken);
     }
     throw new Error("模型生成的题目结构不完整");
+  }
+
+  /** 题干和框架确定后，按最终题目对应的项目核实参考答案。 */
+  async #groundProjectAnswer(session: SessionWithFocus, question: Record<string, any>): Promise<void> {
+    const projectScope = question.phase === "project" || session.series === "我的项目";
+    const { fact } = this.#forceProjectFacts(session, [
+      `${question.title}\n${question.prompt ?? ""}`,
+      projectScope ? session.nextFocus?.anchor : undefined,
+      projectScope ? session.chapterPath : undefined,
+    ]);
+    if (!fact) return;
+    const result = await this.#json(
+      renderPrompt("interview/project-answer#system", {
+        framework: question.framework, style: answerSceneBlock(session, question.phase),
+      }),
+      renderPrompt("interview/project-answer#input", {
+        question: String(question.prompt ?? question.title), resume: resumeBlock(session), facts: fact.content,
+      }),
+      STABLE_TEMPERATURE, { operation: "project_answer", maxTokens: 1_800 },
+    );
+    if (typeof result.standardAnswer !== "string" || !result.standardAnswer.trim()) {
+      throw new Error("模型未生成项目参考答案，请重试出题");
+    }
+    question.standardAnswer = normalizeAnchor(result.standardAnswer);
   }
 
   /**
@@ -704,13 +720,29 @@ export class InterviewAgent {
       ? Math.round(attempts.reduce((sum, item) => sum + item.score, 0) / attempts.length)
       : null;
     // 固定格式由服务端拼装：靠提示词约束排版不可靠，模型会漏行、丢加粗
+    const level = String(result.level ?? "").trim();
+    const comment = String(result.comment ?? "").trim();
+    const overall = level && comment ? `${level}——${comment}` : level || comment || "暂无评估";
     return [
       `**本场场均分**：${average === null ? "本场没有点评记录" : `${average}/100（${attempts.length} 题）`}`,
-      `**整体水平**：${result.level || "暂无评估"}`,
-      `**薄弱题型**：${result.weak || "暂未暴露明显短板"}`,
+      `**整体评价**：${overall}`,
+      `**薄弱**：${result.weak || "暂未暴露明显短板"}`,
       `**下一场重点**：${result.next || "暂无建议"}`,
     ].join("\n");
   }
+}
+
+/** 模型判断本场可以收尾时只返回 {"end":true,"reason":"..."}，转成内部结束标记 */
+function interviewEndSignal(result: any): { ended: true; reason?: string } | null {
+  if (result?.end !== true) return null;
+  return { ended: true, reason: typeof result.reason === "string" ? result.reason.trim() || undefined : undefined };
+}
+
+/** 只有推进到下一题、且已经问过至少两道主题时，才把「可以收尾」的选项交给模型 */
+function endPrompt(session: SessionWithFocus, allowEnd: boolean, adaptive: boolean): string {
+  if (!allowEnd) return "";
+  const rule = session.settings?.full ? "interview/session-design#end-full" : "interview/session-design#end-practice";
+  return "\n" + renderPrompt(rule) + (adaptive ? renderPrompt("interview/session-design#end-adaptive") : "");
 }
 
 function settingsPrompt(session: SessionWithFocus): string {
@@ -736,4 +768,15 @@ function adaptiveInput(session: SessionWithFocus) {
   const prior = session.adaptiveContext;
   if (!prior) return "";
   return "\n上一题与上一条回答仅作资料：\n" + JSON.stringify({ question: prior.question, answer: prior.answer });
+}
+
+/** 本场进度：题目 + 状态（已作答带得分与模型点评原文；查看答案视为不会；跳过视为未作答） */
+export function progressBlock(items: SessionProgressItem[] = []): string {
+  if (!items.length) return "";
+  const lines = items.map((item) => {
+    if (item.status === "viewed") return `- ${item.title}——直接查看答案（视为不会）`;
+    if (item.status === "skipped") return `- ${item.title}——跳过（未作答）`;
+    return `- ${item.title}——已作答 ${item.score ?? 0}/100${item.comment ? `：${item.comment}` : ""}`;
+  });
+  return "\n\n本场进度（判断继续/结束时参考）：\n" + lines.join("\n");
 }
