@@ -64,6 +64,24 @@ export function timeLabel(iso: string) {
   return iso ? new Date(iso).toLocaleString("zh-CN") : "";
 }
 
+const rangeDate = new Intl.DateTimeFormat("zh-CN", { year: "numeric", month: "numeric", day: "numeric" });
+const rangeDay = new Intl.DateTimeFormat("zh-CN", { month: "numeric", day: "numeric" });
+const rangeClock = new Intl.DateTimeFormat("zh-CN", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+
+export function timeRangeLabel(startedAt: string, endedAt?: string | null) {
+  const start = new Date(startedAt);
+  if (!Number.isFinite(start.getTime())) return "未记录";
+  const startDate = rangeDate.format(start);
+  const startLabel = `${startDate} ${rangeClock.format(start)}`;
+  const end = endedAt ? new Date(endedAt) : null;
+  if (!end || !Number.isFinite(end.getTime())) return `${startLabel} 起`;
+
+  const endDate = rangeDate.format(end);
+  const date = endDate === startDate ? ""
+    : `${end.getFullYear() === start.getFullYear() ? rangeDay.format(end) : endDate} `;
+  return `${startLabel} → ${date}${rangeClock.format(end)}`;
+}
+
 /** 本场分数一行：场均 X/100 · N 题 · 已归档 M */
 export function statLabel(averageScore: number | null, questionCount: number, archivedCount: number) {
   const score = averageScore === null ? "暂无评分" : `场均 ${averageScore}/100`;

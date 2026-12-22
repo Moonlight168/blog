@@ -5,7 +5,7 @@ import { NButton, NPopconfirm, NSpin, useMessage } from "naive-ui";
 import { api } from "../api";
 import { renderMarkdown } from "../lib/markdown";
 import OptimizeText from "../components/OptimizeText.vue";
-import { elapsedLabel, jobLabel, personLabel, sessionLabel, timeLabel } from "../lib/format";
+import { elapsedLabel, jobLabel, personLabel, sessionLabel, timeLabel, timeRangeLabel } from "../lib/format";
 import type { Message, Session } from "../../shared/types.ts";
 import { API } from "../../shared/routes.ts";
 
@@ -88,8 +88,11 @@ onMounted(async () => { try { detail.value = await api(API.interviewReport(Strin
           <div v-if="detail.session.jdPath && !sessionLabel(detail.session).endsWith(' · ' + jobLabel(detail.session.jdPath))">
             <dt>目标岗位</dt><dd>{{ jobLabel(detail.session.jdPath) }}</dd>
           </div>
-          <div><dt>开始</dt><dd>{{ timeLabel(detail.session.startedAt) }}</dd></div>
-          <div v-if="detail.session.endedAt"><dt>结束</dt><dd>{{ timeLabel(detail.session.endedAt) }}</dd></div>
+          <div class="history-time"><dt>面试时间</dt>
+            <dd :title="timeLabel(detail.session.startedAt) + (detail.session.endedAt ? ' → ' + timeLabel(detail.session.endedAt) : '')">
+              {{ timeRangeLabel(detail.session.startedAt, detail.session.endedAt) }}
+            </dd>
+          </div>
           <div><dt>用时</dt><dd>{{ elapsedLabel(detail.session) }}</dd></div>
         </dl>
         <div class="hero-actions">

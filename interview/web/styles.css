@@ -792,6 +792,8 @@ main { height: calc(100vh - 72px); height: calc(100dvh - 72px); }
 .history-meta { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px 16px; margin: 0; }
 .history-meta div { min-width: 0; overflow-wrap: anywhere; }
 .history-meta dd { margin: 2px 0 0; font-size: 13px; line-height: 1.5; }
+.history-time { grid-column: span 2; }
+.history-time dd { font-variant-numeric: tabular-nums; }
 @media (max-width: 600px) {
   .hero-metrics, .history-meta { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .hero-metrics .hero-score { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
