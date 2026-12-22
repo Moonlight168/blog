@@ -71,7 +71,19 @@ onMounted(load);
 
       <article class="project-card">
         <h2>{{ activeProject.name }}</h2>
-        <p class="project-summary">{{ activeProject.summary }}</p>
+
+        <section v-if="activeProject.resume" class="project-section">
+          <h3 class="project-section-title">简历中的项目描述</h3>
+          <p v-if="activeProject.resume.description" class="project-resume-description">{{ activeProject.resume.description }}</p>
+          <ol v-if="activeProject.resume.responsibilities.length" class="project-resume-responsibilities">
+            <li v-for="item in activeProject.resume.responsibilities" :key="item">{{ item }}</li>
+          </ol>
+        </section>
+
+        <section v-if="activeProject.summary" class="project-section">
+          <h3 class="project-section-title">项目概览</h3>
+          <p class="project-summary">{{ activeProject.summary }}</p>
+        </section>
 
         <section v-for="section in activeProject.sections" :key="section.title" class="project-section">
           <h3 class="project-section-title">{{ section.title }}</h3>
@@ -81,14 +93,6 @@ onMounted(load);
               <dd>{{ feature.detail }}</dd>
             </div>
           </dl>
-        </section>
-
-        <section v-if="activeProject.resume" class="project-section">
-          <h3 class="project-section-title">简历中的项目描述</h3>
-          <p v-if="activeProject.resume.description" class="project-resume-description">{{ activeProject.resume.description }}</p>
-          <ol v-if="activeProject.resume.responsibilities.length" class="project-resume-responsibilities">
-            <li v-for="item in activeProject.resume.responsibilities" :key="item">{{ item }}</li>
-          </ol>
         </section>
 
         <section v-if="activeProject.sources?.length" class="project-section">

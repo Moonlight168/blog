@@ -42,5 +42,7 @@ test("我的项目页展示业务功能、表单和项目资料", async () => {
   assert.match(html, /项目用户手册/);
   assert.match(html, /简历中的项目描述/);
   assert.match(html, /维护表单字段和审批节点/);
+  assert.ok(html.indexOf("简历中的项目描述") < html.indexOf("项目概览"));
+  assert.ok(html.indexOf("项目概览") < html.indexOf("业务功能"));
   assert.doesNotMatch(html, /常见追问问题/);
 });

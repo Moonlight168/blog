@@ -465,13 +465,13 @@ main { height: calc(100vh - 72px); }
 .project-tab strong { overflow: hidden; font-size: 13.5px; text-overflow: ellipsis; white-space: nowrap; }
 .project-card { padding: 26px 28px; border: 1px solid #dedbd1; border-radius: 16px; background: #fffefa; box-shadow: 0 10px 30px rgba(36, 51, 43, .04); }
 .project-card h2 { margin: 0; font-family: Georgia, "STSong", serif; font-size: 25px; color: #1f2b27; }
-.project-summary { margin: 16px 0 0; color: #3f4a46; font-size: 14px; line-height: 1.85; }
+.project-summary { margin: 0; color: #3f4a46; font-size: 14px; line-height: 1.85; }
 .project-section { margin-top: 26px; }
 .project-section-title { margin: 0 0 12px; padding-bottom: 8px; border-bottom: 1px solid #f0ede4; color: #173f36; font-size: 15px; }
 .project-features { margin: 0; }
 .project-feature { display: grid; grid-template-columns: minmax(9rem, 1fr) minmax(0, 4fr); gap: 16px; padding: 12px 0; border-bottom: 1px solid #f0ede4; }
 .project-feature dt { color: #173f36; font-size: 14px; font-weight: 700; line-height: 1.8; }
-.project-feature dd { margin: 0; color: #4a5450; font-size: 14px; line-height: 1.8; }
+.project-feature dd { margin: 0; color: #4a5450; font-size: 14px; line-height: 1.8; white-space: pre-line; }
 .project-resume-description, .project-resume-responsibilities { margin: 0; color: #4a5450; font-size: 14px; line-height: 1.8; }
 .project-resume-responsibilities { padding-left: 1.5rem; }
 .project-resume-description + .project-resume-responsibilities, .project-resume-responsibilities li + li { margin-top: 6px; }
