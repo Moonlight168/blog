@@ -74,6 +74,30 @@ test("发送期间主按钮显示停止，空草稿不影响停止入口", async
   }
 });
 
+test("暂停时结束按钮仍可点击，发送和下一题保持禁用", async () => {
+  const source = fs.readFileSync(new URL("../../web/pages/InterviewWorkspace.vue", import.meta.url), "utf8");
+  const toolbar = source.match(/<div class="composer-actions">[\s\S]*?<\/div>/)?.[0];
+  assert.ok(toolbar);
+  const app = createSSRApp({
+    render: compile(toolbar),
+    setup: () => ({
+      activeRequest: null, aiStage: "", session: { id: "s1", settings: {} },
+      finished: false, sending: false, pausing: false, paused: true, active: false, draft: "",
+      togglePause() {}, act() {}, send() {}, endConfirmOpen: false,
+    }),
+  });
+  app.component("NButton", defineComponent({
+    props: ["disabled"],
+    setup: (props, { slots }) => () => h("button", { disabled: props.disabled }, slots.default?.()),
+  }));
+  const html = await renderToString(app);
+  const endButton = html.match(/<button[^>]*>结束<\/button>/)?.[0];
+  assert.ok(endButton, "暂停时也要显示结束按钮");
+  assert.doesNotMatch(endButton, /disabled/, "暂停时结束按钮不能被禁用");
+  assert.match(html, /<button[^>]*disabled[^>]*>发送<\/button>/, "暂停时发送仍不可用");
+  assert.match(html, /<button[^>]*disabled[^>]*>下一题<\/button>/, "暂停时下一题仍不可用");
+});
+
 test("停止请求结束时只断开点击停止时捕获的本地连接", async () => {
   const source = fs.readFileSync(new URL("../../web/pages/InterviewWorkspace.vue", import.meta.url), "utf8");
   const stopSource = source.match(/async function stopGenerating\(\) \{[\s\S]*?\n\}/)?.[0];

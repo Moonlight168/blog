@@ -125,6 +125,14 @@ export function revealAnswer({ session, db }: { session: Session; db: any }): Tu
 
 /** 结束本场并生成总评：手动结束、书面末题、模型判断问得差不多都走这里 */
 async function finishSession({ session, agent, listAttempts }: any): Promise<Message[]> {
+  // 暂停中直接结束：把当前这段暂停也计入已暂停时长，避免总用时把暂停时间算进去
+  if (session.pausedAt) {
+    const pausedAtMs = Date.parse(session.pausedAt);
+    if (Number.isFinite(pausedAtMs)) {
+      session.pausedMs = Number(session.pausedMs ?? 0) + Math.max(0, Date.now() - pausedAtMs);
+    }
+    session.pausedAt = null;
+  }
   session.status = "completed";
   session.endedAt = new Date().toISOString();
   const attempts = listAttempts?.(session.id) ?? [];

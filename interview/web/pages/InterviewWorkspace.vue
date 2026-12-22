@@ -1377,7 +1377,7 @@ onBeforeUnmount(() => {
           <span class="foot-tip-desktop">Enter 发送 · Shift + Enter 换行 · 长按空格语音输入</span>
           <div class="composer-actions">
             <n-button :class="{ 'btn-loading': pausing }" :disabled="!session || finished || sending" :loading="pausing" @click="togglePause">{{ paused ? '继续' : '暂停' }}</n-button>
-            <n-button :disabled="!active || sending || pausing" @click="endConfirmOpen = true">结束</n-button>
+            <n-button :disabled="!session || finished || sending || pausing" @click="endConfirmOpen = true">结束</n-button>
             <n-button v-if="!session?.settings?.full" :class="{ 'btn-loading': pendingAction === 'reveal' }" :disabled="!active || sending || pausing || session?.currentQuestionState !== 'unanswered'" :loading="pendingAction === 'reveal'" @click="act('reveal')">查看答案</n-button>
             <n-button :class="{ 'btn-loading': pendingAction === 'next' }" :disabled="!active || sending || pausing" :loading="pendingAction === 'next'" @click="act('next')">下一题</n-button>
             <n-button v-if="activeRequest" type="warning" :disabled="activeRequest.controller.signal.aborted" @click="stopGenerating">停止</n-button>

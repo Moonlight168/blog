@@ -80,6 +80,52 @@ test("HTTP 暂停后继续恢复 active，并扣除暂停时间", async (t) => {
   assert.ok(Number(resumeBody.session.pausedMs) >= 5_000);
 });
 
+test("暂停中的会话可以直接结束，其它操作仍需先继续", async (t) => {
+  const { agent } = await import("../../server/context.ts");
+  const originalSummarize = agent.summarize;
+  agent.summarize = async () => "本场总评";
+  t.after(() => { agent.summarize = originalSummarize; });
+
+  let row: Record<string, unknown> = {
+    id: "paused-end", status: "paused", mode: "jd", series: "岗位定制",
+    started_at: new Date(Date.now() - 60_000).toISOString(),
+    paused_at: new Date(Date.now() - 5_000).toISOString(),
+    paused_ms: 1_000, duration_minutes: 0,
+    settings: JSON.stringify({ full: false }), paper_questions: "[]",
+  };
+  DatabaseSync.statement = (sql) => {
+    if (sql.startsWith("SELECT * FROM sessions")) return { get: () => row };
+    if (sql.startsWith("INSERT INTO sessions")) return { run: (...args) => {
+      row = { ...row, status: args[6], paused_at: args[18], paused_ms: args[19] };
+    } };
+    if (sql.startsWith("INSERT INTO messages")) return { run: () => {} };
+    if (sql.startsWith("SELECT") && sql.includes("FROM messages")) return { all: () => [
+      { id: 1, role: "assistant", kind: "question", content: "题目？", payload: null },
+      { id: 2, role: "assistant", kind: "evaluation", content: "点评", payload: null },
+    ] };
+    if (sql.startsWith("SELECT") && sql.includes("FROM attempts")) return { all: () => [
+      { title: "题目？", evaluation: JSON.stringify({ score: 80, comment: "不错" }) },
+    ] };
+    throw new Error(`未预期的查询：${sql}`);
+  };
+  const base = await serveRoutes(t, routes);
+  const post = (body: Record<string, unknown>) => fetch(base + API.interviewMessages("paused-end"), {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+  });
+
+  const blocked = await post({ content: "暂停中作答" });
+  assert.equal(blocked.status, 409);
+  assert.match(await blocked.text(), /已暂停/);
+
+  const response = await post({ action: "end" });
+  const text = await response.text();
+  assert.equal(response.status, 200, text);
+  const payload = JSON.parse(text) as { session: Session };
+  assert.equal(payload.session.status, "completed");
+  assert.equal(payload.session.pausedAt, null);
+  assert.ok(Number(payload.session.pausedMs) >= 6_000);
+});
+
 test("掉线的场次停在最后一次在线时间，继续时扣除离线时段", async (t) => {
   const startedAt = new Date(Date.now() - 3_600_000).toISOString();
   const lastActiveAt = new Date(Date.parse(startedAt) + 600_000).toISOString();

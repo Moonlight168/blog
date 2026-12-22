@@ -280,11 +280,10 @@ export default [
 
       let streamResponse = body.stream === true;
       try {
-        // 暂停中不接受任何消息（含下一题/结束）：界面上这些都禁用了，这里是兜底。
-        // 放在引擎之前，否则引擎只会笼统地说「面试已结束」，还会变成 500。
-        if (session.status === "paused") throw new HttpError(409, "面试已暂停，请先点「继续」");
+        // 暂停中不接收消息和出题动作，只允许结束：结束按钮在暂停时也可以点
+        if (session.status === "paused" && body.action !== "end") throw new HttpError(409, "面试已暂停，请先点「继续」");
         // 结束后不能再出题或收尾，但可以继续追问（答疑不评分、不归档）
-        if (session.status !== "active" && body.action) throw new HttpError(409, "面试已结束");
+        if (!["active", "paused"].includes(session.status) && body.action) throw new HttpError(409, "面试已结束");
 
         // 客户端断开（手机切后台、锁屏）不再中断这一轮：模型继续跑完并落库，
         // 前端回到前台拉一次记录就能补上点评与答案。真正的「停止生成」走 /cancel。
@@ -320,10 +319,10 @@ export default [
           throw new HttpError(409, "本题已经作答或查看过答案");
         }
         if (action === "end"
-          && session.status === "active"
+          && ["active", "paused"].includes(session.status)
           && !messages.some((message) => ["answer", "followup", "evaluation"].includes(message.kind))) {
           await discardSavedSession(session.id);
-          const payload = { session: { ...session, status: "completed", endedAt: new Date().toISOString() }, messages: [], discarded: true };
+          const payload = { session: { ...session, status: "completed", endedAt: new Date().toISOString(), pausedAt: null }, messages: [], discarded: true };
           emit({ type: EVENT.result, data: payload });
           if (streamResponse && !response.destroyed) response.end();
           return streamResponse ? { handled: true } : payload;
@@ -333,7 +332,7 @@ export default [
           message.kind === "question" && !(message.payload as { followup?: unknown } | null)?.followup).length;
         const result = action === "reveal"
             ? revealAnswer({ session, db })
-            : session.status !== "active"
+            : session.status === "completed"
               ? await handleInterviewFollowup({ session, text: content, piAgent, onEvent: emit, signal: requestController.signal })
               : action
                 ? await advanceInterview({ session, ending: action === "end", agent, listAttempts, prepareNext, askedQuestionCount })

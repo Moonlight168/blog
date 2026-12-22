@@ -294,6 +294,20 @@ test("模型判断问得差不多时自动结束本场并生成总评", async ()
   assert.deepEqual(calls, ["prepare", "generate:true", "summarize"]);
 });
 
+test("暂停中直接结束会把当前暂停时长计入已暂停并清掉暂停起点", async () => {
+  const pausedAt = new Date(Date.now() - 5_000).toISOString();
+  const result = await advanceInterview({
+    session: session({ status: "paused", pausedAt, pausedMs: 1_000 }),
+    ending: true, listAttempts: () => [],
+    agent: { async summarize() { return "本场总评"; } },
+  });
+
+  assert.equal(result.session.status, "completed");
+  assert.equal(result.session.pausedAt, null);
+  assert.ok(Number(result.session.pausedMs) >= 6_000, "当前这段暂停也要计入 pausedMs");
+  assert.ok(result.session.endedAt, "结束后要记录结束时间");
+});
+
 test("未问满 2 题或编码面试不向模型开放自动结束", async () => {
   const seen: boolean[] = [];
   await advanceInterview({
