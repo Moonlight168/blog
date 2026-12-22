@@ -74,6 +74,7 @@ const messages = ref<Message[]>([]);
 const draft = ref("");
 const chat = ref<HTMLElement>();
 const now = ref(Date.now());
+const resumeActionAt = ref<number | null>(null);
 let timer: number | undefined;
 let presenceTimer: number | undefined;
 let presenceInFlight = false;
@@ -174,9 +175,14 @@ const paused = computed(() => session.value?.status === "paused");
 const finished = computed(() => !!session.value && !active.value && !paused.value);
 /** 左侧在结束后用于配置下一场，右侧仍保留本场记录。 */
 const locked = computed(() => active.value || paused.value || starting.value);
-const statusText = computed(() => (active.value ? "进行中" : paused.value ? "已暂停" : "已结束"));
+const timerPaused = computed(() => paused.value && resumeActionAt.value === null);
+const statusText = computed(() => (active.value ? "进行中" : timerPaused.value ? "已暂停" : paused.value ? "继续中" : "已结束"));
 const statusType = computed(() => (active.value ? "success" : paused.value ? "warning" : "default"));
-const timerText = computed(() => timerLabel(session.value ? elapsedMs(session.value, now.value) : 0));
+const timerText = computed(() => {
+  const elapsed = session.value ? elapsedMs(session.value, now.value) : 0;
+  const resumed = paused.value && resumeActionAt.value !== null ? Math.max(0, now.value - resumeActionAt.value) : 0;
+  return timerLabel(elapsed + resumed);
+});
 
 async function loadBootstrap() {
   loading.value = true;
@@ -1041,12 +1047,14 @@ async function executeAction(action: "next" | "end" | "reveal", extra: Record<st
   holdingVoice.value = false;
   holdCancelArmed.value = false;
   const previousDraft = draft.value;
+  if (session.value?.status === "paused" && (action === "next" || action === "reveal")) resumeActionAt.value = Date.now();
   pendingAction.value = action;
   try {
     const done = await submit({ action, ...extra });
     if (done && action === "next" && draft.value === previousDraft) draft.value = "";
     return done;
   } finally {
+    resumeActionAt.value = null;
     pendingAction.value = "";
   }
 }
@@ -1303,7 +1311,7 @@ onBeforeUnmount(() => {
         <div><div class="eyebrow">LIVE SESSION</div><h2>{{ sessionTitle }}</h2><small v-if="session && !session.settings?.full">专项练习 · 第 {{ sessionRound }} 轮</small></div>
         <div class="session-meta">
           <n-button size="tiny" quaternary :loading="introLoading" @click="openIntro()">自我介绍</n-button>
-          <n-tag v-if="session" :type="statusType">{{ statusText }}</n-tag><span v-if="session" title="已用时间" class="timer" :class="{ paused }">{{ timerText }}</span>
+          <n-tag v-if="session" :type="statusType">{{ statusText }}</n-tag><span v-if="session" title="已用时间" class="timer" :class="{ paused: timerPaused }">{{ timerText }}</span>
         </div>
       </div>
       <div class="messages-shell">
@@ -1363,7 +1371,7 @@ onBeforeUnmount(() => {
         </div>
         <ChatJumps :target="chat" />
       </div>
-      <div class="composer" :class="{ disabled: !session || paused }">
+      <div class="composer" :class="{ disabled: !session }">
         <div class="composer-input">
           <n-input ref="draftInput" v-model:value="draft" type="textarea" :autosize="{ minRows: 1, maxRows: 6 }" :disabled="!session || paused" :placeholder="finished ? '面试已结束，可以继续追问（长按可语音输入）' : '输入你的回答，或直接追问（长按可语音输入）'"
             @keydown="onKeydown" @keyup="onSpaceUp" @blur="releaseSpace" />
@@ -1386,8 +1394,8 @@ onBeforeUnmount(() => {
           <div class="composer-actions">
             <n-button :class="{ 'btn-loading': pausing }" :disabled="!session || finished || sending" :loading="pausing" @click="togglePause">{{ paused ? '继续' : '暂停' }}</n-button>
             <n-button :disabled="!session || finished || sending || pausing" @click="endConfirmOpen = true">结束</n-button>
-            <n-button v-if="!session?.settings?.full" :class="{ 'btn-loading': pendingAction === 'reveal' }" :disabled="!active || sending || pausing || session?.currentQuestionState !== 'unanswered'" :loading="pendingAction === 'reveal'" @click="act('reveal')">查看答案</n-button>
-            <n-button :class="{ 'btn-loading': pendingAction === 'next' }" :disabled="!active || sending || pausing" :loading="pendingAction === 'next'" @click="act('next')">下一题</n-button>
+            <n-button v-if="!session?.settings?.full" :class="{ 'btn-loading': pendingAction === 'reveal' }" :disabled="(!active && !paused) || sending || pausing || session?.currentQuestionState !== 'unanswered'" :loading="pendingAction === 'reveal'" @click="act('reveal')">查看答案</n-button>
+            <n-button :class="{ 'btn-loading': pendingAction === 'next' }" :disabled="(!active && !paused) || sending || pausing" :loading="pendingAction === 'next'" @click="act('next')">下一题</n-button>
             <n-button v-if="activeRequest" type="warning" :disabled="activeRequest.controller.signal.aborted" @click="stopGenerating">停止</n-button>
             <n-button v-else type="primary" :class="{ 'btn-loading': pendingAction === 'send' }" :disabled="!session || paused || !draft.trim() || pausing" :loading="pendingAction === 'send'" @click="send()">发送</n-button>
           </div>

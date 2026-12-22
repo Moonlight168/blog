@@ -80,7 +80,70 @@ test("HTTP 暂停后继续恢复 active，并扣除暂停时间", async (t) => {
   assert.ok(Number(resumeBody.session.pausedMs) >= 5_000);
 });
 
-test("暂停中的会话可以直接结束，其它操作仍需先继续", async (t) => {
+test("暂停时可切题或查看未作答题的答案，成功后恢复计时", async (t) => {
+  const pausedAt = new Date(Date.now() - 5_000).toISOString();
+  const initial = {
+    id: "paused-actions", status: "paused", mode: "written", chapter_path: "",
+    started_at: new Date(Date.now() - 60_000).toISOString(),
+    paused_at: pausedAt, paused_ms: 1_000, paper_index: 0,
+    current_question: JSON.stringify({ title: "第一题？", standardAnswer: "参考答案" }),
+    paper_questions: JSON.stringify([{ title: "第一题？" }, { title: "第二题？" }]),
+  };
+  let row = { ...initial };
+  let answered = false;
+  let revealCount = 0;
+  const writes: string[] = [];
+  DatabaseSync.statement = (sql) => {
+    if (sql.startsWith("SELECT * FROM sessions")) return { get: () => row };
+    if (sql.includes("FROM messages")) return { all: () => [
+      { id: 7, role: "assistant", kind: "question", content: "第一题？" },
+      ...(answered ? [{ id: 8, role: "assistant", kind: "evaluation", content: "已点评" }] : []),
+    ] };
+    if (sql.startsWith("INSERT INTO attempts")) return { run: () => { revealCount += 1; return { lastInsertRowid: 1 }; } };
+    if (sql.startsWith("INSERT INTO messages")) return { run: (...args) => { writes.push(String(args[2])); } };
+    if (sql.startsWith("INSERT INTO sessions")) return { run: (...args) => {
+      row = { ...row, status: String(args[6]), paused_at: args[18] as string, paused_ms: Number(args[19]) };
+    } };
+    throw new Error(`未预期的查询：${sql}`);
+  };
+  const base = await serveRoutes(t, routes);
+  const post = (body: Record<string, unknown>) => fetch(base + API.interviewMessages(initial.id), {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ questionMessageId: 7, ...body }),
+  });
+  for (const [body, error] of [
+    [{ action: "next" }, /跳过/],
+    [{ action: "reveal", questionMessageId: 6 }, /题目已更新/],
+    [{ content: "普通回答" }, /已暂停/],
+  ] as const) {
+    const response = await post(body);
+    assert.equal(response.status, 409);
+    assert.match(await response.text(), error);
+    assert.equal(row.status, "paused");
+  }
+  answered = true;
+  const rejected = await post({ action: "reveal" });
+  assert.equal(rejected.status, 409);
+  assert.match(await rejected.text(), /已经作答/);
+  assert.equal(row.status, "paused");
+  assert.equal(revealCount, 0);
+
+  for (const body of [{ action: "next" }, { action: "next", skip: true }, { action: "reveal" }]) {
+    row = { ...initial };
+    answered = body.action === "next" && !body.skip;
+    const response = await post(body);
+    const payload = await response.json() as { session: Session };
+    assert.equal(response.status, 200, JSON.stringify(payload));
+    assert.equal(row.status, "active");
+    assert.equal(payload.session.pausedAt, null);
+    assert.ok(Number(payload.session.pausedMs) >= 6_000);
+    assert.equal(payload.session.currentQuestion?.title, body.action === "next" ? "第二题？" : "第一题？");
+  }
+  assert.deepEqual(writes, ["question", "question", "answer"]);
+  assert.equal(revealCount, 1);
+});
+
+test("暂停中的会话可以直接结束，普通消息仍需先继续", async (t) => {
   const { agent } = await import("../../server/context.ts");
   const originalSummarize = agent.summarize;
   agent.summarize = async () => "本场总评";

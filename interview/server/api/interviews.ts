@@ -280,8 +280,10 @@ export default [
 
       let streamResponse = body.stream === true;
       try {
-        // 暂停中不接收消息和出题动作，只允许结束：结束按钮在暂停时也可以点
-        if (session.status === "paused" && body.action !== "end") throw new HttpError(409, "面试已暂停，请先点「继续」");
+        const resumesOnAction = session.status === "paused" && (body.action === "next" || body.action === "reveal");
+        if (session.status === "paused" && !resumesOnAction && body.action !== "end") {
+          throw new HttpError(409, "面试已暂停，请先点「继续」");
+        }
         // 结束后不能再出题或收尾，但可以继续追问（答疑不评分、不归档）
         if (!["active", "paused"].includes(session.status) && body.action) throw new HttpError(409, "面试已结束");
 
@@ -302,7 +304,7 @@ export default [
         const messages = messagesFor(session.id);
         session.currentQuestionState = currentQuestionState(messages);
         const questionMessageId = messages.findLast((message) => message.kind === "question")?.id;
-        const mustIdentifyQuestion = session.status === "active" && (action === null || action === "reveal");
+        const mustIdentifyQuestion = action === "reveal" || (session.status === "active" && action === null);
         if (action !== "end" && (mustIdentifyQuestion || body.questionMessageId !== undefined)
           && questionMessageId !== body.questionMessageId) {
           throw new HttpError(409, body.questionMessageId === undefined
@@ -330,6 +332,8 @@ export default [
         const prepareNext = (allowAdaptive: boolean) => prepareGeneration(session, 1, allowAdaptive);
         const askedQuestionCount = messages.filter((message) =>
           message.kind === "question" && !(message.payload as { followup?: unknown } | null)?.followup).length;
+        // 从动作被接受时恢复计时，状态与新消息一起写入。动作失败时数据库仍保持暂停。
+        if (resumesOnAction) Object.assign(session, resumeTiming(session, Date.now()));
         const result = action === "reveal"
             ? revealAnswer({ session, db })
             : session.status === "completed"
@@ -343,6 +347,7 @@ export default [
 
         try {
           requestController.signal.throwIfAborted();
+          if (resumesOnAction && result.session.status === "active") result.session.lastActiveAt = new Date().toISOString();
           persistTurn(result.session, action ? null : content, result.messages);
         } catch (error) {
           await result.rollbackAnswer?.();
@@ -532,6 +537,12 @@ function questionBeforeMessage(messageId: number, sessionId: string): string {
   return String(row?.content ?? "");
 }
 
+function resumeTiming(session: ReturnType<typeof requireSession>, now: number) {
+  const pausedAtMs = Date.parse(session.pausedAt ?? "");
+  const pauseDuration = Number.isFinite(pausedAtMs) ? Math.max(0, now - pausedAtMs) : 0;
+  return { status: "active", pausedAt: null, pausedMs: (session.pausedMs ?? 0) + pauseDuration, lastActiveAt: new Date(now).toISOString() };
+}
+
 function setPaused(id: string, resume: boolean) {
   // 有消息正在处理时不能改状态：那条消息结束时会把旧快照写回，暂停会被覆盖掉
   if (sessionLocks.has(id)) throw new HttpError(409, "当前会话正在处理消息，请稍后重试");
@@ -541,10 +552,8 @@ function setPaused(id: string, resume: boolean) {
     throw new HttpError(400, session.status === "paused" ? "面试已经暂停了" : "面试已结束");
   }
   const now = Date.now();
-  // pausedAt 理论上不会为空，真遇到就按「本次暂停 0 毫秒」处理，不能把 now 当成起点加进去
-  const pausedAtMs = session.pausedAt ? new Date(session.pausedAt).getTime() : now;
   const next = resume
-    ? { ...session, status: "active", pausedAt: null, pausedMs: Number(session.pausedMs ?? 0) + Math.max(0, now - pausedAtMs), lastActiveAt: new Date(now).toISOString() }
+    ? { ...session, ...resumeTiming(session, now) }
     : { ...session, status: "paused", pausedAt: new Date(now).toISOString() };
   persistTurn(next as any, null, []);
   return interviewView(next);
