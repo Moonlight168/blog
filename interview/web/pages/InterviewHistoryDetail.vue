@@ -5,7 +5,7 @@ import { NButton, NPopconfirm, NSpin, useMessage } from "naive-ui";
 import { api } from "../api";
 import { renderMarkdown } from "../lib/markdown";
 import OptimizeText from "../components/OptimizeText.vue";
-import { elapsedLabel, interviewCounts, jobLabel, personLabel, sessionLabel, timeLabel } from "../lib/format";
+import { elapsedLabel, jobLabel, personLabel, sessionLabel, timeLabel } from "../lib/format";
 import type { Message, Session } from "../../shared/types.ts";
 import { API } from "../../shared/routes.ts";
 
@@ -73,22 +73,26 @@ onMounted(async () => { try { detail.value = await api(API.interviewReport(Strin
   <section class="page detail-page"><router-link to="/history"><n-button quaternary>← 返回历史</n-button></router-link>
     <n-spin :show="loading"><template v-if="detail">
       <div class="detail-hero">
-        <div>
-          <div class="eyebrow">INTERVIEW REVIEW</div>
-          <h1>{{ sessionLabel(detail.session) }}</h1>
-          <dl class="history-meta">
-            <div><dt>面试人</dt><dd>{{ personLabel(detail.session.resumePath) || "未记录" }}</dd></div>
-            <div><dt>面试简历</dt><dd>{{ detail.session.resumePath?.split(/[\\/]/).pop() || "未记录" }}</dd></div>
-            <div><dt>进行方式</dt><dd>{{ detail.session.settings?.full ? "完整模拟" : "专项练习" }}</dd></div>
-            <div v-if="detail.session.jdPath"><dt>目标岗位</dt><dd>{{ jobLabel(detail.session.jdPath) }}</dd></div>
-            <div><dt>开始</dt><dd>{{ timeLabel(detail.session.startedAt) }}</dd></div>
-            <div v-if="detail.session.endedAt"><dt>结束</dt><dd>{{ timeLabel(detail.session.endedAt) }}</dd></div>
-            <div><dt>用时</dt><dd>{{ elapsedLabel(detail.session) }}</dd></div>
-            <div v-if="detail.averageScore !== null"><dt>均分</dt><dd>{{ detail.averageScore }}/100</dd></div>
-          </dl>
-        </div>
+        <h1>{{ sessionLabel(detail.session) }}</h1>
+        <dl class="hero-metrics" aria-label="面试统计">
+          <div v-if="detail.averageScore !== null" class="hero-score"><dt>均分</dt><dd>{{ detail.averageScore }}<small>/100</small></dd></div>
+          <div><dt>出题</dt><dd>{{ detail.questionCount }}</dd></div>
+          <div><dt>已答</dt><dd>{{ detail.answeredCount }}</dd></div>
+          <div><dt>仅看参考答案</dt><dd>{{ detail.viewedCount }}</dd></div>
+          <div><dt>未作答</dt><dd>{{ detail.unansweredCount }}</dd></div>
+        </dl>
+        <dl class="history-meta">
+          <div><dt>面试人</dt><dd>{{ personLabel(detail.session.resumePath) || "未记录" }}</dd></div>
+          <div><dt>面试简历</dt><dd>{{ detail.session.resumePath?.split(/[\\/]/).pop() || "未记录" }}</dd></div>
+          <div><dt>进行方式</dt><dd>{{ detail.session.settings?.full ? "完整模拟" : "专项练习" }}</dd></div>
+          <div v-if="detail.session.jdPath && !sessionLabel(detail.session).endsWith(' · ' + jobLabel(detail.session.jdPath))">
+            <dt>目标岗位</dt><dd>{{ jobLabel(detail.session.jdPath) }}</dd>
+          </div>
+          <div><dt>开始</dt><dd>{{ timeLabel(detail.session.startedAt) }}</dd></div>
+          <div v-if="detail.session.endedAt"><dt>结束</dt><dd>{{ timeLabel(detail.session.endedAt) }}</dd></div>
+          <div><dt>用时</dt><dd>{{ elapsedLabel(detail.session) }}</dd></div>
+        </dl>
         <div class="hero-actions">
-          <span class="hero-stat">{{ interviewCounts(detail) }}</span>
           <n-popconfirm @positive-click="removeSession">
             <template #trigger>
               <button class="hero-delete" :disabled="deleting" title="删除本场历史记录">删除本场记录</button>

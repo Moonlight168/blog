@@ -25,7 +25,7 @@ test("历史详情渲染追问记录", async () => {
       route: { params: { id: "1" } },
       detail: {
         session: { series: "Java", chapterPath: "Java/状态机.md", resumePath: "alice/resume.html", startedAt: "2026-01-01" },
-        questionCount: 1, archivedCount: 1, averageScore: 80,
+        questionCount: 12, answeredCount: 8, viewedCount: 3, unansweredCount: 1, averageScore: 80,
         attempts: [{ id: 1, questionTitle: "什么是幂等？", rawAnswer: "重复执行结果一致",
           evaluation: { score: 80, comment: "方向对" }, standardAnswer: "标准答案",
           sourcePath: "Java/状态机.md", historyUrl: null, knowledgeUrl: null,
@@ -37,6 +37,10 @@ test("历史详情渲染追问记录", async () => {
     app.component(name, defineComponent({ setup: (_, { slots }) => () => h(name === "NButton" ? "button" : "div", slots.default?.()) }));
   }
   const html = await renderToString(app);
+  assert.match(html, /<dl class="hero-metrics"/);
+  assert.match(html, /<dt>仅看参考答案<\/dt><dd>3<\/dd>/);
+  assert.match(html, /<dt>未作答<\/dt><dd>1<\/dd>/);
+  assert.ok(html.indexOf("技术面试") < html.indexOf('class="hero-metrics"'));
   assert.match(html, /面试官点评/);
   assert.match(html, /追问记录（1 条）/);
   assert.match(html, /幂等和可重复执行是一回事吗？/);

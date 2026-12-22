@@ -124,11 +124,21 @@ main { height: calc(100vh - 72px); }
 /* 复盘以阅读为主：收窄到一屏舒适行宽，避免长句横跨整页 */
 .detail-page { max-width: 940px; margin: auto; }
 .attempt-head { display: flex; align-items: center; gap: 12px; margin-bottom: 2px; }.attempt-unfiled { color: #a8a29a; font-size: 11px; }.attempt-links { margin-left: auto; display: flex; align-items: center; gap: 14px; }
-.review-summary { margin: 0 0 22px; padding: 20px 24px; border: 1px solid #e4c276; border-radius: 16px; background: #fffaf0; }.review-summary .summary-body { max-width: 72ch; margin-top: 10px; color: #3f4a46; font-size: 14px; line-height: 1.9; }.review-summary .summary-body p { margin: 0 0 8px; }.review-summary .summary-body p:last-child { margin-bottom: 0; }.review-summary .summary-body strong { color: #173f36; }.detail-hero { margin: 25px 0 30px; padding: 30px; display: flex; justify-content: space-between; border-radius: 20px; background: #173f36; color: white; }.detail-hero h1 { margin-bottom: 4px; }.detail-hero p { color: #b8cbc5; }.detail-hero .hero-jd { margin-top: 4px; color: #f6d679; font-size: 12px; }
-/* 计数用与 hero 同一套配色（深青底 + 金色点缀），别用 naive-ui 默认 Tag 的白底 */
-.hero-stat { flex: none; align-self: center; padding: 6px 14px; border-radius: 999px; border: 1px solid #f6d67952; background: #f6d6791f; color: #f6d679; font-size: 12px; font-weight: 600; white-space: nowrap; }
-/* 详情页 hero 右侧：统计 + 删除入口（深青底，沿用金色点缀） */
-.hero-actions { flex: none; display: flex; flex-direction: column; align-items: flex-end; gap: 10px; }.hero-delete { padding: 6px 14px; border-radius: 999px; border: 1px solid #f6d67952; background: transparent; color: #f6d679; font: inherit; font-size: 12px; cursor: pointer; white-space: nowrap; transition: .15s ease; }.hero-delete:hover { background: #f6d6791f; }.hero-delete:disabled { opacity: .5; cursor: default; }.attempts { display: flex; flex-direction: column; gap: 16px; }.attempt-card { display: grid; grid-template-columns: 90px 1fr; gap: 22px; padding: 26px; border: 1px solid #dedbd1; border-radius: 16px; background: #fffefa; }.score { color: #b17c25; font: 42px Georgia, serif; }.score small { font-size: 12px; }.attempt-card h3 { margin: 4px 0 18px; color: #1f2b27; font-size: 17px; line-height: 1.6; }.attempt-card h4 { margin: 15px 0 6px; color: #7a837f; font-size: 12px; letter-spacing: .04em; }
+.review-summary { margin: 0 0 22px; padding: 20px 24px; border: 1px solid #e4c276; border-radius: 16px; background: #fffaf0; }.review-summary .summary-body { max-width: 72ch; margin-top: 10px; color: #3f4a46; font-size: 14px; line-height: 1.9; }.review-summary .summary-body p { margin: 0 0 8px; }.review-summary .summary-body p:last-child { margin-bottom: 0; }.review-summary .summary-body strong { color: #173f36; }
+.detail-hero { display: grid; gap: 20px; min-width: 0; margin: 22px 0 26px; padding: clamp(16px, 4vw, 28px); border-radius: 18px; background: #173f36; color: #fffefa; }
+.detail-hero h1 { margin: 0; font-size: clamp(20px, 3.5vw, 29px); line-height: 1.35; overflow-wrap: anywhere; }
+.hero-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); gap: 8px; margin: 0; }
+.hero-metrics > div { min-width: 0; padding: 10px 12px; border-radius: 9px; background: #ffffff0e; }
+.hero-metrics dt, .history-meta dt { color: #c1d6cd; font-size: 12px; line-height: 1.45; }
+.hero-metrics dd { margin: 3px 0 0; font-size: 21px; line-height: 1.25; font-weight: 700; font-variant-numeric: tabular-nums; }
+.hero-metrics .hero-score { background: #f6d6791f; }
+.hero-score dd { color: #f6d679; }
+.hero-score small { margin-left: 2px; color: #e5d9a9; font-size: 12px; font-weight: 500; }
+.hero-actions { display: flex; justify-content: flex-end; padding-top: 10px; border-top: 1px solid #ffffff24; }
+.hero-delete { padding: 6px 10px; border: 1px solid transparent; border-radius: 7px; background: transparent; color: #c1d6cd; font: inherit; font-size: 12px; cursor: pointer; }
+.hero-delete:not(:disabled):hover { border-color: #ffffff36; background: #ffffff0e; color: #fffefa; }
+.hero-delete:disabled { opacity: .55; cursor: default; }
+.attempts { display: flex; flex-direction: column; gap: 16px; }.attempt-card { display: grid; grid-template-columns: 90px 1fr; gap: 22px; padding: 26px; border: 1px solid #dedbd1; border-radius: 16px; background: #fffefa; }.score { color: #b17c25; font: 42px Georgia, serif; }.score small { font-size: 12px; }.attempt-card h3 { margin: 4px 0 18px; color: #1f2b27; font-size: 17px; line-height: 1.6; }.attempt-card h4 { margin: 15px 0 6px; color: #7a837f; font-size: 12px; letter-spacing: .04em; }
 /* 直接查看答案的题：分数位显示 —，头部挂「参考答案 · 未作答」 */
 .score-skip { color: #a8a29a; font-size: 30px; }
 .score-skip small { display: block; margin-top: 2px; font-size: 11px; color: #a8a29a; font-weight: 400; }
@@ -583,9 +593,7 @@ main { height: calc(100vh - 72px); height: calc(100dvh - 72px); }
   /* 列表与详情 */
   .history-grid { grid-template-columns: 1fr; gap: 12px; }
   .history-card { padding: 16px; }
-  .detail-hero { flex-direction: column; align-items: flex-start; gap: 14px; padding: 20px 18px; }
-  .detail-hero h1 { font-size: 22px; }
-  .hero-actions { width: 100%; flex-direction: row; align-items: center; justify-content: space-between; }
+  .detail-hero { gap: 14px; }
   .attempt-card { padding: 18px; gap: 10px; }
   .review-summary { padding: 16px; }
   .review-bar { margin: 12px 0 18px; }
@@ -781,7 +789,11 @@ main { height: calc(100vh - 72px); height: calc(100dvh - 72px); }
   font-size: 12px;
   line-height: 1.55;
 }
-.history-meta { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); column-gap: 20px; row-gap: 8px; margin: 12px 0; }
+.history-meta { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px 16px; margin: 0; }
 .history-meta div { min-width: 0; overflow-wrap: anywhere; }
-.history-meta dt { font-size: 12px; color: #586861; }
-.history-meta dd { margin: 2px 0 0; }
+.history-meta dd { margin: 2px 0 0; font-size: 13px; line-height: 1.5; }
+@media (max-width: 600px) {
+  .hero-metrics, .history-meta { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .hero-metrics .hero-score { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .hero-score dd { margin: 0; }
+}
