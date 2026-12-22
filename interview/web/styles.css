@@ -266,7 +266,7 @@ main { height: calc(100vh - 72px); }
 .si-single-pane .si-editor { font-size: 16px; }
 @media (max-width: 850px), (max-height: 600px) {
   .intro-scroll-card { max-height: calc(100dvh - 16px); overflow: hidden; }
-  .intro-scroll-card > .n-card__content { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+  .intro-scroll-card > .n-card-content { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
   .intro-dialog-preview { max-height: none; min-width: 0; padding: 8px 0; overflow: visible; overflow-wrap: anywhere; }
 }
 /* 上下分栏的分隔条：自己实现而不是靠 NSplit，因为后者只监听鼠标事件，手机上拖不动 */
