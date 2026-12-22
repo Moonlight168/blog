@@ -811,7 +811,15 @@ async function restore() {
     if (group) { resumeGroup.value = group; syncResumeSelection(data.session.resumePath); }
     // 刷新/重新进入会话时直接落到最后一条消息
     await scrollBottom("auto");
-  } catch { localStorage.removeItem("interview-session"); }
+  } catch (error) {
+    // 只有服务端明确说这场记录不存在时才丢掉本地指针；网络失败、服务重启期间保留，刷新后还能接着恢复
+    if ((error as { status?: number }).status === 404) {
+      localStorage.removeItem("interview-session");
+      clearAutoPaused(id);
+      return;
+    }
+    toast.error((error as Error).message);
+  }
 }
 
 
