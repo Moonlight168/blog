@@ -205,9 +205,13 @@ export type SessionWithFocus = Session & {
   progress?: SessionProgressItem[];
 };
 
-/** 「我的项目」复习页里的一条核心亮点 */
+/** 项目文档中的一项功能或实现说明。 */
 export interface ProjectFeature {
+  id?: string;
+  resumeTopic?: string;
   title: string;
+  background?: string;
+  requirement?: string;
   detail: string;
 }
 
@@ -219,6 +223,7 @@ export interface ProjectDocSection {
 export interface ProjectResumeExcerpt {
   description: string;
   responsibilities: string[];
+  detailLinks?: Record<string, string>;
 }
 
 /** 「我的项目」中展示的私有项目文档 */

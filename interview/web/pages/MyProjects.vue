@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, ref } from "vue";
 import { api } from "../api";
 import { API } from "../../shared/routes";
 import type { ProjectNote, ProjectNotesPayload } from "../../shared/types";
@@ -21,6 +21,20 @@ function selectProject(id: string): void {
   activeId.value = id;
 }
 
+async function openLinkedDetail(): Promise<void> {
+  const target = window.location.hash.slice(1);
+  if (!target) return;
+  const project = projects.value.find((item) =>
+    item.sections?.some((section) => section.features.some((feature) => feature.id === target)),
+  );
+  if (!project) return;
+  selectProject(project.id);
+  await nextTick();
+  const detail = document.getElementById(target);
+  detail?.focus({ preventScroll: true });
+  detail?.scrollIntoView({ block: "start" });
+}
+
 async function load(): Promise<void> {
   loading.value = true;
   error.value = "";
@@ -34,9 +48,14 @@ async function load(): Promise<void> {
   } finally {
     loading.value = false;
   }
+  if (!error.value) await openLinkedDetail();
 }
 
-onMounted(load);
+onMounted(() => {
+  window.addEventListener("hashchange", openLinkedDetail);
+  void load();
+});
+onUnmounted(() => window.removeEventListener("hashchange", openLinkedDetail));
 </script>
 
 <template>
@@ -76,7 +95,10 @@ onMounted(load);
           <h3 class="project-section-title">简历中的项目描述</h3>
           <p v-if="activeProject.resume.description" class="project-resume-description">{{ activeProject.resume.description }}</p>
           <ol v-if="activeProject.resume.responsibilities.length" class="project-resume-responsibilities">
-            <li v-for="item in activeProject.resume.responsibilities" :key="item">{{ item }}</li>
+            <li v-for="item in activeProject.resume.responsibilities" :key="item">
+              <a v-if="activeProject.resume.detailLinks?.[item]" :href="'#' + activeProject.resume.detailLinks[item]">{{ item }}</a>
+              <template v-else>{{ item }}</template>
+            </li>
           </ol>
         </section>
 
@@ -88,9 +110,14 @@ onMounted(load);
         <section v-for="section in activeProject.sections" :key="section.title" class="project-section">
           <h3 class="project-section-title">{{ section.title }}</h3>
           <dl class="project-features">
-            <div v-for="feature in section.features" :key="feature.title" class="project-feature">
+            <div v-for="feature in section.features" :key="feature.title" :id="feature.id" :tabindex="feature.id ? -1 : undefined" class="project-feature">
               <dt>{{ feature.title }}</dt>
-              <dd>{{ feature.detail }}</dd>
+              <dd v-if="feature.background || feature.requirement" class="project-feature-detail">
+                <p v-if="feature.background"><strong>背景</strong> {{ feature.background }}</p>
+                <p v-if="feature.requirement"><strong>需求</strong> {{ feature.requirement }}</p>
+                <p><strong>实现</strong> {{ feature.detail }}</p>
+              </dd>
+              <dd v-else>{{ feature.detail }}</dd>
             </div>
           </dl>
         </section>

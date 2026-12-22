@@ -57,11 +57,15 @@ test("我的项目文件缺失返回 404，格式损坏返回 500", async (t) =>
   assert.match((await missing.json() as { error: string }).error, /还没有项目内容/);
 });
 
-test("我的项目只读取本人的对应简历项目，不返回其他简历内容", async (t) => {
+test("我的项目只读取本人的简历项目，按职责标签关联同一项目的详解", async (t) => {
   const previousDir = process.env.INTERVIEW_PERSON_DIR;
   const root = setupResume(JSON.stringify({ projects: [
-    { id: "demo", name: "示例流程平台", shortName: "示例流程", summary: "项目概览" },
-    { id: "unlisted", name: "其他项目", shortName: "其他项目" },
+    { id: "demo", name: "示例流程平台", shortName: "示例流程", summary: "项目概览", sections: [
+      { title: "设计", features: [{ id: "demo-approval", resumeTopic: "审批设计", title: "审批节点配置", detail: "配置相应用户任务" }] },
+    ] },
+    { id: "unlisted", name: "其他项目", shortName: "其他项目", sections: [
+      { title: "其它设计", features: [{ id: "other-form", resumeTopic: "表单设计", title: "其它项目的表单", detail: "使用独立配置" }] },
+    ] },
   ] }));
   t.after(() => {
     fs.rmSync(root, { recursive: true, force: true });
@@ -89,6 +93,7 @@ test("我的项目只读取本人的对应简历项目，不返回其他简历�
   assert.deepEqual(payload.projects[0].resume, {
     description: "支持填写并提交申请",
     responsibilities: ["审批设计：配置处理节点", "表单设计：校验必填字段"],
+    detailLinks: { "审批设计：配置处理节点": "demo-approval" },
   });
   assert.equal(payload.projects[1].resume, undefined);
   assert.doesNotMatch(JSON.stringify(payload), /未收录|某大学|张三/);

@@ -472,8 +472,14 @@ main { height: calc(100vh - 72px); }
 .project-feature { display: grid; grid-template-columns: minmax(9rem, 1fr) minmax(0, 4fr); gap: 16px; padding: 12px 0; border-bottom: 1px solid #f0ede4; }
 .project-feature dt { color: #173f36; font-size: 14px; font-weight: 700; line-height: 1.8; }
 .project-feature dd { margin: 0; color: #4a5450; font-size: 14px; line-height: 1.8; white-space: pre-line; }
+.project-feature[id] { scroll-margin-top: 16px; }
+.project-feature:target { background: #edf4ee; outline: 2px solid #538674; outline-offset: 5px; }
+.project-feature-detail p { margin: 0; }
+.project-feature-detail p + p { margin-top: 8px; }
+.project-feature-detail strong { margin-right: 5px; color: #173f36; }
 .project-resume-description, .project-resume-responsibilities { margin: 0; color: #4a5450; font-size: 14px; line-height: 1.8; }
 .project-resume-responsibilities { padding-left: 1.5rem; }
+.project-resume-responsibilities a { color: #245b4a; text-decoration: underline; text-underline-offset: 3px; }
 .project-resume-description + .project-resume-responsibilities, .project-resume-responsibilities li + li { margin-top: 6px; }
 .project-sources { margin: 0; padding-left: 1.25rem; color: #56615d; font-size: 13px; line-height: 1.8; overflow-wrap: anywhere; }
 .projects-updated { margin: 14px 0 0; color: #9aa29f; font-size: 11px; text-align: right; }
