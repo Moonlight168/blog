@@ -793,7 +793,11 @@ main { height: calc(100vh - 72px); height: calc(100dvh - 72px); }
 .history-meta div { min-width: 0; overflow-wrap: anywhere; }
 .history-meta dd { margin: 2px 0 0; font-size: 13px; line-height: 1.5; }
 .history-time { grid-column: span 2; }
-.history-time dd { font-variant-numeric: tabular-nums; }
+.history-time .history-time-range { display: inline-flex; align-items: flex-start; gap: 14px; margin-top: 5px; font-variant-numeric: tabular-nums; }
+.history-time-range time { display: grid; min-width: 0; gap: 2px; }
+.history-time-range strong { font-size: 18px; line-height: 1.25; font-weight: 650; }
+.history-time-range time span { color: #c1d6cd; font-size: 12px; }
+.history-time-divider { color: #b3c5bd; font-size: 16px; line-height: 23px; }
 @media (max-width: 600px) {
   .hero-metrics, .history-meta { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .hero-metrics .hero-score { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 8px; }

@@ -5,7 +5,7 @@ import { NButton, NPopconfirm, NSpin, useMessage } from "naive-ui";
 import { api } from "../api";
 import { renderMarkdown } from "../lib/markdown";
 import OptimizeText from "../components/OptimizeText.vue";
-import { elapsedLabel, jobLabel, personLabel, sessionLabel, timeLabel, timeRangeLabel } from "../lib/format";
+import { elapsedLabel, interviewTimeRange, jobLabel, personLabel, sessionLabel, timeLabel } from "../lib/format";
 import type { Message, Session } from "../../shared/types.ts";
 import { API } from "../../shared/routes.ts";
 
@@ -65,6 +65,9 @@ const detail = ref<{
 
 // 结束时生成的总评存在消息里，之前拿回来了却没渲染
 const summary = computed(() => detail.value?.messages.find((message) => message.kind === "summary")?.content ?? "");
+const timeRange = computed(() => detail.value
+  ? interviewTimeRange(detail.value.session.startedAt, detail.value.session.endedAt)
+  : null);
 
 onMounted(async () => { try { detail.value = await api(API.interviewReport(String(route.params.id))); } finally { loading.value = false; } });
 </script>
@@ -89,9 +92,20 @@ onMounted(async () => { try { detail.value = await api(API.interviewReport(Strin
             <dt>目标岗位</dt><dd>{{ jobLabel(detail.session.jdPath) }}</dd>
           </div>
           <div class="history-time"><dt>面试时间</dt>
-            <dd :title="timeLabel(detail.session.startedAt) + (detail.session.endedAt ? ' → ' + timeLabel(detail.session.endedAt) : '')">
-              {{ timeRangeLabel(detail.session.startedAt, detail.session.endedAt) }}
+            <dd v-if="timeRange" class="history-time-range">
+              <time :datetime="detail.session.startedAt" :title="timeLabel(detail.session.startedAt)">
+                <strong>{{ timeRange.start.clock }}</strong>
+                <span>{{ timeRange.start.date }}<template v-if="!timeRange.end"> 起</template></span>
+              </time>
+              <template v-if="timeRange.end">
+                <span class="history-time-divider" aria-hidden="true">→</span>
+                <time :datetime="detail.session.endedAt ?? undefined" :title="timeLabel(detail.session.endedAt ?? '')">
+                  <strong>{{ timeRange.end.clock }}</strong>
+                  <span v-if="timeRange.end.date">{{ timeRange.end.date }}</span>
+                </time>
+              </template>
             </dd>
+            <dd v-else>未记录</dd>
           </div>
           <div><dt>用时</dt><dd>{{ elapsedLabel(detail.session) }}</dd></div>
         </dl>
