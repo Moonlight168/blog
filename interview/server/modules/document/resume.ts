@@ -1,7 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
+import TurndownService from "turndown";
 
 import type { DocTarget } from "./versioned-file.ts";
+import type { ProjectResumeExcerpt } from "../../../shared/types.ts";
 
 /**
  * 简历编辑稿（HTML）的定位。
@@ -64,4 +66,23 @@ export function resolveResumeDoc(resumeDir: string, file: unknown): ResumeTarget
   // 兼容旧版保存的文件名；同名属于多人时必须重新选择，不能猜。
   const legacy = resumes.filter((item) => path.basename(item.path) === wanted);
   return legacy.length === 1 ? legacy[0] : null;
+}
+
+/** 从编辑器所用的 HTML 简历读取项目原文，只取项目经历里的简介和职责。 */
+export function readResumeProjects(file: string): Array<ProjectResumeExcerpt & { title: string }> {
+  const projects: Array<ProjectResumeExcerpt & { title: string }> = [];
+  const service = new TurndownService();
+  service.addRule("resumeProject", {
+    filter: (node) => node.nodeName === "DIV" && node.classList.contains("proj-item"),
+    replacement: (_content, node: any) => {
+      if (node.closest("section")?.querySelector(".section-title")?.textContent.trim() !== "项目经历") return "";
+      const title = node.querySelector(".item-title")?.textContent.trim();
+      const description = node.querySelector(".proj-desc")?.textContent.trim() ?? "";
+      const responsibilities = Array.from(node.querySelectorAll("li"), (item: any) => item.textContent.trim()).filter(Boolean);
+      if (title && (description || responsibilities.length)) projects.push({ title, description, responsibilities });
+      return "";
+    },
+  });
+  service.turndown(fs.readFileSync(file, "utf8"));
+  return projects;
 }

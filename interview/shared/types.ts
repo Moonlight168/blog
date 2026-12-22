@@ -206,32 +206,30 @@ export type SessionWithFocus = Session & {
 };
 
 /** 「我的项目」复习页里的一条核心亮点 */
-export interface ProjectHighlight {
+export interface ProjectFeature {
   title: string;
   detail: string;
 }
 
-/** 「我的项目」复习页里的一条可能追问 */
-export interface ProjectFollowup {
-  question: string;
-  answer: string;
+export interface ProjectDocSection {
+  title: string;
+  features: ProjectFeature[];
 }
 
-/** 「我的项目」复习页的一个项目卡片（内容文件在私有目录） */
+export interface ProjectResumeExcerpt {
+  description: string;
+  responsibilities: string[];
+}
+
+/** 「我的项目」中展示的私有项目文档 */
 export interface ProjectNote {
   id: string;
   name: string;
   shortName: string;
-  badge: string;
-  period: string;
-  role: string;
   summary: string;
-  memory: string;
-  keywords: string[];
-  stack: string[];
-  highlights: ProjectHighlight[];
-  followups: ProjectFollowup[];
-  boundary: string;
+  sections?: ProjectDocSection[];
+  sources?: string[];
+  resume?: ProjectResumeExcerpt;
 }
 
 export interface ProjectNotesPayload {

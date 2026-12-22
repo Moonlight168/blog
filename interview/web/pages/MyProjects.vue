@@ -43,9 +43,7 @@ onMounted(load);
   <section class="page projects-page">
     <div class="page-title">
       <div>
-        <div class="eyebrow">PROJECT REVIEW</div>
         <h1>我的项目</h1>
-        <p class="muted">简历里的三个项目：先记住一句话，再展开细节和可能的追问。</p>
       </div>
     </div>
 
@@ -58,7 +56,7 @@ onMounted(load);
     <template v-else-if="activeProject">
       <div class="project-tabs" role="tablist" aria-label="选择项目">
         <button
-          v-for="(item, index) in projects"
+          v-for="item in projects"
           :key="item.id"
           type="button"
           role="tab"
@@ -67,61 +65,37 @@ onMounted(load);
           :aria-selected="item.id === activeProject.id"
           @click="selectProject(item.id)"
         >
-          <span class="project-tab-no">{{ String(index + 1).padStart(2, "0") }}</span>
-          <span class="project-tab-main">
-            <strong>{{ item.shortName }}</strong>
-            <small>{{ item.badge }}</small>
-          </span>
+          <strong>{{ item.shortName }}</strong>
         </button>
       </div>
 
       <article class="project-card">
-        <span class="project-badge">{{ activeProject.badge }}</span>
         <h2>{{ activeProject.name }}</h2>
-        <p class="project-meta">{{ activeProject.role }} · {{ activeProject.period }}</p>
         <p class="project-summary">{{ activeProject.summary }}</p>
 
-        <section class="project-memory">
-          <span class="project-label">先记住这一句</span>
-          <p>{{ activeProject.memory }}</p>
-          <div class="project-keywords">
-            <span v-for="keyword in activeProject.keywords" :key="keyword">{{ keyword }}</span>
-          </div>
+        <section v-for="section in activeProject.sections" :key="section.title" class="project-section">
+          <h3 class="project-section-title">{{ section.title }}</h3>
+          <dl class="project-features">
+            <div v-for="feature in section.features" :key="feature.title" class="project-feature">
+              <dt>{{ feature.title }}</dt>
+              <dd>{{ feature.detail }}</dd>
+            </div>
+          </dl>
         </section>
 
-        <section class="project-stack">
-          <span class="project-label">技术栈</span>
-          <div class="project-chips">
-            <span v-for="tech in activeProject.stack" :key="tech">{{ tech }}</span>
-          </div>
+        <section v-if="activeProject.resume" class="project-section">
+          <h3 class="project-section-title">简历中的项目描述</h3>
+          <p v-if="activeProject.resume.description" class="project-resume-description">{{ activeProject.resume.description }}</p>
+          <ol v-if="activeProject.resume.responsibilities.length" class="project-resume-responsibilities">
+            <li v-for="item in activeProject.resume.responsibilities" :key="item">{{ item }}</li>
+          </ol>
         </section>
 
-        <section class="project-section">
-          <h3 class="project-section-title">核心亮点</h3>
-          <div class="project-highlights">
-            <article v-for="(item, index) in activeProject.highlights" :key="item.title" class="project-highlight">
-              <span class="project-highlight-no">{{ String(index + 1).padStart(2, "0") }}</span>
-              <div>
-                <h4>{{ item.title }}</h4>
-                <p>{{ item.detail }}</p>
-              </div>
-            </article>
-          </div>
-        </section>
-
-        <section v-if="activeProject.followups.length" class="project-section">
-          <h3 class="project-section-title">可能会被追问</h3>
-          <div class="project-followups">
-            <article v-for="item in activeProject.followups" :key="item.question" class="project-followup">
-              <h4>{{ item.question }}</h4>
-              <p>{{ item.answer }}</p>
-            </article>
-          </div>
-        </section>
-
-        <section class="project-boundary">
-          <span class="project-label">讲的时候守住边界</span>
-          <p>{{ activeProject.boundary }}</p>
+        <section v-if="activeProject.sources?.length" class="project-section">
+          <h3 class="project-section-title">项目资料</h3>
+          <ul class="project-sources">
+            <li v-for="source in activeProject.sources" :key="source">{{ source }}</li>
+          </ul>
         </section>
       </article>
     </template>
