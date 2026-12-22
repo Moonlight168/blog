@@ -10,6 +10,7 @@ import type { Chapter, Message, ResumeFocus, Session, TopicSeries } from "../../
 import { API } from "../../shared/routes.ts";
 import { useSpeechSynthesis } from "../composables/useSpeechSynthesis";
 import { jobLabel, personLabel } from "../lib/format";
+import { clearAutoPaused, isAutoPaused, markAutoPaused, trackAutoPause, waitForAutoPause } from "../lib/auto-pause";
 import { EVENT } from "../../shared/events.ts";
 import ChatJumps from "../components/ChatJumps.vue";
 import OptimizeText from "../components/OptimizeText.vue";
@@ -766,17 +767,20 @@ async function restore() {
   const id = localStorage.getItem("interview-session");
   if (!id) return;
   try {
+    // 路由切走时旧页面发出的暂停请求可能还没落地，先等它收尾再读状态
+    await waitForAutoPause();
     const data = await api<{ session: Session; messages: Message[] }>(API.interview(id));
     session.value = data.session; messages.value = data.messages;
-    // 上次切后台或关页面时自动暂停的：回到页面直接续上，不让用户再点「继续」
-    if (data.session.status !== "paused") localStorage.removeItem(AUTO_PAUSED_KEY);
-    else if (localStorage.getItem(AUTO_PAUSED_KEY) === data.session.id) {
+    // 上次切后台或离开页面时自动暂停的：回到页面直接续上，不让用户再点「继续」
+    if (data.session.status === "paused" && isAutoPaused(data.session.id)) {
       const resumed = await api<{ session: Session; messages: Message[] }>(API.interviewResume(data.session.id), { method: "POST" }).catch(() => null);
       if (resumed) {
         session.value = resumed.session;
         messages.value = resumed.messages;
-        localStorage.removeItem(AUTO_PAUSED_KEY);
+        clearAutoPaused(data.session.id);
       }
+    } else {
+      clearAutoPaused(data.session.id);
     }
     // 恢复的历史消息不算「新消息」，把水位抬到最新一条，避免一刷新就自动念旧题
     spokenThrough.value = messages.value.at(-1)?.id ?? 0;
@@ -1050,6 +1054,7 @@ async function togglePause() {
     const data = await api<{ session: Session; messages: Message[] }>(endpoint, { method: "POST" });
     session.value = data.session;
     messages.value = data.messages;
+    if (wasPausing) clearAutoPaused(data.session.id);
     toast.success(wasPausing ? "继续面试" : "已暂停，计时停住了");
   } catch (error) { toast.error((error as Error).message); }
   finally { pausing.value = false; }
@@ -1059,43 +1064,38 @@ async function togglePause() {
  * 切到后台或离开页面时自动暂停计时，回来自动继续。
  * 只恢复「自动暂停」的那一次，用户手动点暂停的不会被自动继续。
  */
-const autoPaused = ref(false);
-/** 自动暂停的会话 id 记在本地：下次回到页面直接续上，不让用户再点「继续」 */
-const AUTO_PAUSED_KEY = "interview-auto-paused";
-let pauseInFlight: Promise<void> | null = null;
-
 function pauseOnLeave() {
   if (!session.value || paused.value || finished.value || pausing.value || sending.value) return;
   const id = session.value.id;
-  pauseInFlight = (async () => {
+  // 先落标记再发请求：切路由时组件先卸载、请求后落地，回到页面要等它并续上
+  markAutoPaused(id);
+  trackAutoPause((async () => {
     pausing.value = true;
     try {
       const data = await api<{ session: Session; messages: Message[] }>(API.interviewPause(id), { method: "POST" });
       session.value = data.session;
       messages.value = data.messages;
-      autoPaused.value = true;
-      localStorage.setItem(AUTO_PAUSED_KEY, id);
     } catch {
-      // 正在处理消息时服务端拒绝暂停：等这一轮结束，下次切后台再停
+      // 请求失败说明这次没停住（正在处理消息时服务端也会拒绝暂停）；别让标记把下次进页面带偏
+      clearAutoPaused(id);
     } finally {
       pausing.value = false;
-      pauseInFlight = null;
     }
-  })();
+  })());
 }
 
 /** 回到前台：先等暂停请求落地，再续上，避免竞态留下「已暂停」 */
 async function resumeOnReturn() {
-  if (pauseInFlight) await pauseInFlight;
-  if (!autoPaused.value || !session.value) return;
-  autoPaused.value = false;
-  if (!paused.value) return;
+  await waitForAutoPause();
+  const current = session.value;
+  if (!current || !isAutoPaused(current.id)) return;
+  if (!paused.value) { clearAutoPaused(current.id); return; }
   pausing.value = true;
   try {
-    const data = await api<{ session: Session; messages: Message[] }>(API.interviewResume(session.value.id), { method: "POST" });
+    const data = await api<{ session: Session; messages: Message[] }>(API.interviewResume(current.id), { method: "POST" });
     session.value = data.session;
     messages.value = data.messages;
-    localStorage.removeItem(AUTO_PAUSED_KEY);
+    clearAutoPaused(current.id);
   } catch (error) { toast.error((error as Error).message); }
   finally { pausing.value = false; }
 }
@@ -1127,7 +1127,7 @@ async function updatePresence() {
 /** 关页面或刷新时等不到响应，用 keepalive 把暂停请求发出去；回来时按标记直接续上 */
 function pauseOnUnload() {
   if (!session.value || paused.value || finished.value || sending.value) return;
-  localStorage.setItem(AUTO_PAUSED_KEY, session.value.id);
+  markAutoPaused(session.value.id);
   void fetch(API.interviewPause(session.value.id), { method: "POST", keepalive: true });
 }
 

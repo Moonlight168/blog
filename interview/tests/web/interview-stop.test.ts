@@ -20,6 +20,7 @@ test("暂停和继续时用服务端返回的消息同步聊天区", async () =>
       API: { interviewPause: () => "pause", interviewResume: () => "resume" },
       api: async () => ({ session: { id: "session", status: wasPaused ? "active" : "paused" }, messages: latest }),
       toast: { success() {}, error: assert.fail },
+      clearAutoPaused() {},
     };
     const toggle = new Function(...Object.keys(deps), `${code}; return togglePause;`)(...Object.values(deps));
     await toggle();
