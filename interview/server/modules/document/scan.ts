@@ -16,11 +16,11 @@ import { isResumeFile } from "../../infra/paths.ts";
 const NOISE_TAGS = ["script", "style", "svg"];
 
 /**
- * 「已有简历」只列**简历本体**：命名符合 `姓名-目标岗位-毕业年限`（如 `张三-Java后端(AI应用)-27届`）
- * 的 HTML 文件（读取时转成 Markdown 供模型使用）。
+ * 「已有简历」只列**简历本体**：文件名里带「XX届」段的 HTML 文件——包括
+ * `姓名-目标岗位-27届` 和通用版 `姓名-27届-5个月实习经验`（读取时转成 Markdown 供模型使用）。
  * 同目录的面试稿、个人优势、照片、以及同一份简历的 .txt/.md 副本都不会被列出来。
  */
-const RESUME_NAME_PATTERN = /^[^-]+-.+-\d{2,4}届$/;
+const RESUME_GRADUATION_SEGMENT = /^\d{2,4}届$/u;
 
 /** 简历根目录下这个子目录放的是 JD，不是简历 —— 扫描简历时要跳过它 */
 export const JOBS_DIR_NAME = "jobs";
@@ -31,8 +31,9 @@ function hasClass(node: any, name: string): boolean {
 }
 
 function isListedResume(file: string): boolean {
-  return path.extname(file).toLowerCase() === ".html"
-    && RESUME_NAME_PATTERN.test(path.basename(file, path.extname(file)));
+  if (path.extname(file).toLowerCase() !== ".html") return false;
+  const parts = path.basename(file, path.extname(file)).split(/[-－]/u).map((part) => part.trim());
+  return parts.length >= 2 && Boolean(parts[0]) && parts.some((part) => RESUME_GRADUATION_SEGMENT.test(part));
 }
 
 /**

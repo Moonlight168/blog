@@ -62,6 +62,16 @@ test("只列「姓名-岗位-届」命名的 HTML 简历本体，其余文件都
   assert.ok(!names.some((name) => name.endsWith(".txt")), "同一份简历的 txt 副本不重复列出");
 });
 
+test("通用版命名「姓名-27届-实习时长」也要列为简历", () => {
+  const root = makeResumeRoot();
+  const person = path.join(root, "zhangsan");
+  fs.writeFileSync(path.join(person, "张三-27届-5个月实习经验.html"), RESUME_HTML, "utf8");
+
+  const names = scanResumes(root).map((item) => item.name).sort();
+  assert.deepEqual(names, ["zhangsan/张三-27届-5个月实习经验.md", "zhangsan/张三-Java后端-27届.md"]);
+  assert.equal(scanResumes(root).find((item) => item.name.includes("5个月实习经验"))?.dir, "zhangsan", "分组目录仍归到人名目录");
+});
+
 test("JD 目录不能混进简历列表，但要能被 JD 扫描单独捡出来", () => {
   const root = makeResumeRoot();
   const resumes = scanResumes(root).map((item) => item.name);
