@@ -36,6 +36,9 @@ export const API = {
   /** 面试用的简历源文件（Markdown / TXT / HTML）转成 Markdown 给用户核对 */
   resumesPreview: "/api/resumes/preview",
 
+  /** 「我的项目」复习页：正文存在私有目录，接口只读返回 */
+  projects: "/api/projects",
+
   // 面试
   interviews: "/api/interviews",
   interview: (id: string) => `/api/interviews/${id}`,

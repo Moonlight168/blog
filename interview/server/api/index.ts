@@ -2,6 +2,7 @@ import type { Route } from "./router.ts";
 
 import documents from "./documents.ts";
 import interviews from "./interviews.ts";
+import projects from "./projects.ts";
 import questions from "./questions.ts";
 import resumes from "./resumes.ts";
 import settings from "./settings.ts";
@@ -11,6 +12,7 @@ import speech from "./speech.ts";
 export const routes: Route[] = [
   ...settings,
   ...resumes,
+  ...projects,
   ...speech,
   ...documents,
   ...interviews,
