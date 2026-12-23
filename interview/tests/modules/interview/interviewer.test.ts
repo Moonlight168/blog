@@ -96,6 +96,24 @@ test("各类出题把答题框架交给模型判断，并保留返回值", async
   });
 });
 
+test("完整技术模拟以完整问题为题干，不展示模型另写的泛化提示", async () => {
+  const session = makeSession({ mode: "interview", settings: {
+    full: true, autoArchive: false, level: "junior", project: "mixed", adaptive: true, autoNext: false,
+  } });
+  const question = { title: "Spring 的单例 Bean 在什么情况下会出现线程安全问题？",
+    prompt: "请用一到两分钟说明原因。", standardAnswer: "共享可变状态", topic: "spring", series: "框架", framework: "conclusion" };
+  await withStubbedChat(question, async (agent) => {
+    const result = await agent.generateQuestion({ session });
+    assert.equal(result.prompt, question.title);
+    assert.equal(result.topic, "spring");
+  });
+  await withSequence([JSON.stringify({ ...question, title: "原因是什么？" }), JSON.stringify(question)], async (agent) => {
+    assert.equal((await agent.generateQuestion({ session })).prompt, question.title);
+    assert.equal(bodies.length, 2);
+    assert.match(String(lastBody().messages[1].content), /明确指出考察对象/);
+  });
+});
+
 test("出题漏掉框架时由模型补选；补选仍无效则明确失败", async () => {
   await withSequence([JSON.stringify(QUESTION_REPLY), JSON.stringify({ framework: "process" })], async (agent) => {
     assert.equal((await agent.generateQuestion({ session: makeSession() }))?.framework, "process");

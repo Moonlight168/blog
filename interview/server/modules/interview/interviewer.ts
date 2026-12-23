@@ -442,10 +442,12 @@ export class InterviewAgent {
     const user = renderPrompt("interview/question#user", { v1: full ? "面试方式：完整模拟\n" : jdMode ? renderPrompt("interview/question#user-yes") : renderPrompt("interview/question#user-no", { v1: openMode ? renderPrompt("interview/question#user-no-yes", { v1: session.series }) : renderPrompt("interview/question#user-no-no", { v1: session.series, v2: session.chapterPath }) }), v2: session.mode, v3: jdExcerpt && !(jdMode && session.nextFocus) ? renderPrompt("interview/question#user-yes-2", { v1: jdExcerpt }) : "", v4: resumeBlock(session), v5: focusBlock(session.nextFocus), v6: askedBlock(session) });
 
     // 出题走高温，偶尔会漏字段（实测漏过 topic）。给它一次补的机会，别让整道题出不来。
+    const fullQuestionRule = full ? "\n" + renderPrompt("interview/session-design#full-technical-question") : "";
+    let retryFeedback = "";
     for (let attempt = 1; attempt <= 2; attempt += 1) {
       const result = await this.#json(
-        system + settingsPrompt(session) + wordingPrompt(session) + "\n" + renderPrompt("interview/framework#system") + endPrompt(session, allowEnd, Boolean(session.adaptiveContext)),
-        user + adaptiveInput(session) + (allowEnd ? progressBlock(session.progress) : ""), CREATIVE_TEMPERATURE, { operation: "question", maxTokens: 1_800 },
+        system + settingsPrompt(session) + wordingPrompt(session) + fullQuestionRule + "\n" + renderPrompt("interview/framework#system") + endPrompt(session, allowEnd, Boolean(session.adaptiveContext)),
+        user + adaptiveInput(session) + (allowEnd ? progressBlock(session.progress) : "") + retryFeedback, CREATIVE_TEMPERATURE, { operation: "question", maxTokens: 1_800 },
       );
       if (allowEnd) {
         const ended = interviewEndSignal(result);
@@ -457,15 +459,23 @@ export class InterviewAgent {
       result.standardAnswer = normalizeAnchor(String(result.standardAnswer ?? ""));
       result.followupDepth = session.adaptiveContext?.depth ?? 0;
       result.phase = phase ?? (deepDive && session.resumeFocus === "skill" ? "basics" : deepDive && session.resumeFocus === "project" ? "project" : undefined);
-      const broken = !result.title?.match(/[？?]$/u) || !result.standardAnswer
+      const title = typeof result.title === "string" ? result.title.trim() : "";
+      const broken = !/[？?]$/u.test(title) || !result.standardAnswer
         ? "模型生成的题目结构不完整"
-        : (openMode && !String(result.topic ?? "").trim() ? "模型没有给出这道题归属的章节" : "");
+        : (full && /^(?:请)?(?:用.{0,12}(?:分钟|秒))?(?:简要|简单)?(?:说明原因|原因是什么|为什么(?:会这样)?|怎么做|有什么区别)[呢吗]?[？?]$/u.test(title.replace(/\s+/g, ""))
+          ? "题干缺少考察对象，请明确指出考察对象并写出完整问题"
+          : openMode && !String(result.topic ?? "").trim() ? "模型没有给出这道题归属的章节" : "");
       if (!broken) {
+        if (full) {
+          result.title = title;
+          result.prompt = title;
+        }
         await this.#ensureFramework(result);
         if (!skillFocus) await this.#groundProjectAnswer(session, result);
         return result;
       }
       if (attempt === 2) throw new Error(broken);
+      retryFeedback = `\n\n上一次出题未通过校验：${broken}。保持本轮考点，重新生成完整题目。`;
     }
     throw new Error("模型生成的题目结构不完整");
   }
