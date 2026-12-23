@@ -1456,11 +1456,12 @@ onBeforeUnmount(() => {
       </template>
     </n-modal>
 
-    <n-modal v-model:show="skipConfirmOpen" preset="dialog" title="跳过这道题？">
-      <p>这道题还没有作答，也没有查看答案，跳过后它不会计入本场表现。</p>
+    <n-modal v-model:show="skipConfirmOpen" preset="dialog" :title="session?.settings?.full ? '这道题记为不会？' : '跳过这道题？'">
+      <p v-if="session?.settings?.full">本题将按「不知道」记录，计 0 分并纳入本场成绩。面试结束后可查看点评和标准答案。</p>
+      <p v-else>这道题还没有作答，也没有查看答案，跳过后它不会计入本场表现。</p>
       <template #action>
         <n-button :disabled="sending" @click="skipConfirmOpen = false">先留着</n-button>
-        <n-button type="warning" :disabled="sending" @click="confirmSkip">跳过，进入下一题</n-button>
+        <n-button type="warning" :disabled="sending" @click="confirmSkip">{{ session?.settings?.full ? '按不会计分，继续' : '跳过，进入下一题' }}</n-button>
       </template>
     </n-modal>
   </div>

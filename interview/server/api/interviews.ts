@@ -301,15 +301,19 @@ export default [
         const messages = messagesFor(session.id);
         session.currentQuestionState = currentQuestionState(messages);
         const questionMessageId = messages.findLast((message) => message.kind === "question")?.id;
-        const mustIdentifyQuestion = action === "reveal" || (inProgress && action === null);
+        const skipsUnanswered = action === "next" && session.currentQuestionState === "unanswered";
+        const scoredSkip = skipsUnanswered && body.skip === true && session.settings?.full === true;
+        const mustIdentifyQuestion = action === "reveal" || scoredSkip || (inProgress && action === null);
         if (action !== "end" && (mustIdentifyQuestion || body.questionMessageId !== undefined)
           && questionMessageId !== body.questionMessageId) {
           throw new HttpError(409, body.questionMessageId === undefined
             ? "无法确认当前题目，请刷新页面后重试"
             : "题目已更新，请核对最新题目后重试");
         }
-        if (action === "next" && session.currentQuestionState === "unanswered" && body.skip !== true) {
-          throw new HttpError(409, "当前题还没有回答，也未查看答案；要跳过请在弹窗里确认");
+        if (skipsUnanswered && body.skip !== true) {
+          throw new HttpError(409, session.settings?.full
+            ? "当前题还没有回答，请在弹窗确认按「不会」计入本场成绩"
+            : "当前题还没有回答，也未查看答案；要跳过请在弹窗里确认");
         }
 
         // 只有「下一题」会出题；出题前把已问过的题和本轮考点挂到 session 上供提示词使用
@@ -329,6 +333,8 @@ export default [
         const prepareNext = (allowAdaptive: boolean) => prepareGeneration(session, 1, allowAdaptive);
         const askedQuestionCount = messages.filter((message) =>
           message.kind === "question" && !(message.payload as { followup?: unknown } | null)?.followup).length;
+        const advance = () => advanceInterview({ session, ending: action === "end", agent, listAttempts, prepareNext, askedQuestionCount });
+        const answerContent = scoredSkip ? "不知道" : content;
         // 动作或消息通过校验后开始计时。状态与本轮消息一同写入，失败仍保持暂停。
         const resumesOnTurn = session.status === "paused" && action !== "end";
         if (resumesOnTurn) Object.assign(session, resumeTiming(session, Date.now()));
@@ -336,17 +342,17 @@ export default [
             ? revealAnswer({ session, db })
             : session.status === "completed"
               ? await handleInterviewFollowup({ session, text: content, piAgent, onEvent: emit, signal: requestController.signal })
-              : action
-                ? await advanceInterview({ session, ending: action === "end", agent, listAttempts, prepareNext, askedQuestionCount })
+              : action && !scoredSkip
+                ? await advance()
                 : await handleInterviewMessage({
-                  session, text: content, piAgent, agent, recordAnswer, listAttempts,
-                  onEvent: emit, signal: requestController.signal,
+                  session, text: answerContent, piAgent, agent, recordAnswer, listAttempts,
+                  onEvent: emit, signal: requestController.signal, skipToNext: scoredSkip ? advance : undefined,
                 });
 
         try {
           requestController.signal.throwIfAborted();
           if (resumesOnTurn && result.session.status === "active") result.session.lastActiveAt = new Date().toISOString();
-          persistTurn(result.session, action ? null : content, result.messages);
+          persistTurn(result.session, action && !scoredSkip ? null : answerContent, result.messages);
         } catch (error) {
           await result.rollbackAnswer?.();
           throw error;

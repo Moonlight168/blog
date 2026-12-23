@@ -427,6 +427,74 @@ test("当前题没回答也没看答案时，不带跳过标记的「下一题�
   }
 });
 
+test("完整模拟确认跳题计为不会，结束后纳入逐题回顾和均分", async (t) => {
+  const { agent } = await import("../../server/context.ts");
+  const originalSummarize = agent.summarize;
+  const paper = [
+    { title: "第一题？", standardAnswer: "第一题参考答案" },
+    { title: "末题？", standardAnswer: "末题参考答案" },
+  ];
+  const row = {
+    id: "scored-skip", status: "paused", mode: "written", started_at: new Date().toISOString(), chapter_path: "",
+    settings: JSON.stringify({ full: true }), current_question: JSON.stringify(paper[0]),
+    paper_questions: JSON.stringify(paper), paper_index: 0, completed_count: 0,
+  };
+  const messages = [{ id: 1, role: "assistant", kind: "question", content: paper[0].title, payload: null as unknown }];
+  const attempts: Array<{ id: number; title: string; questionTitle: string; rawAnswer: string; evaluation: string; standardAnswer: string }> = [];
+  agent.summarize = async ({ attempts }) => {
+    assert.ok(attempts);
+    assert.deepEqual(attempts.map(({ score }) => score), [0, 0]);
+    return "本场总评";
+  };
+  t.after(() => { agent.summarize = originalSummarize; });
+  DatabaseSync.statement = (sql) => {
+    if (sql.startsWith("SELECT * FROM sessions")) return { get: () => row };
+    if (sql.includes("FROM messages")) return { all: () => messages };
+    if (sql.includes("FROM attempts")) return { all: () => attempts };
+    if (sql.startsWith("INSERT INTO attempts")) return { run: (_session, title, rawAnswer, evaluation, _time, _key, standardAnswer) => {
+      const id = attempts.length + 1;
+      attempts.push({ id, title: String(title), questionTitle: String(title), rawAnswer: String(rawAnswer),
+        evaluation: String(evaluation), standardAnswer: String(standardAnswer) });
+      return { lastInsertRowid: id };
+    } };
+    if (sql.startsWith("INSERT INTO sessions")) return { run: (...args) => {
+      row.status = String(args[6]);
+      row.current_question = String(args[9]);
+      row.completed_count = Number(args[10]);
+      row.paper_index = Number(args[17]);
+    } };
+    if (sql.startsWith("INSERT INTO messages")) return { run: (_session, role, kind, content, payload) => {
+      messages.push({ id: messages.length + 1, role: String(role), kind: String(kind), content: String(content), payload });
+    } };
+    throw new Error(`未预期的查询：${sql}`);
+  };
+  const base = await serveRoutes(t, routes);
+  const skip = (questionMessageId?: number) => fetch(base + API.interviewMessages(row.id), {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ action: "next", skip: true, questionMessageId }),
+  });
+  const next = await skip(1);
+  assert.equal(next.status, 200);
+  const progress = await next.json();
+  assert.equal(progress.session.status, "active");
+  assert.equal(progress.session.completedCount, 1);
+  assert.deepEqual(progress.messages.map((message: { content: string }) => message.content), ["第一题？", "不知道", "末题？"]);
+  assert.equal((await skip()).status, 409);
+  assert.equal((await skip(1)).status, 409);
+  assert.equal(attempts.length, 1);
+  const last = await skip(messages.at(-1)?.id);
+  assert.equal(last.status, 200);
+  const completed = await last.json();
+  assert.equal(completed.session.status, "completed");
+  assert.equal(completed.session.completedCount, 2);
+  assert.equal(completed.messages.at(-1).content, "本场总评");
+  const report = await (await fetch(base + API.interviewReport(row.id))).json();
+  assert.equal(report.averageScore, 0);
+  assert.equal(report.answeredCount, 2);
+  assert.deepEqual(report.attempts.map((attempt: { rawAnswer: string; evaluation: { score: number }; standardAnswer: string }) =>
+    [attempt.rawAnswer, attempt.evaluation.score, attempt.standardAnswer]), paper.map((question) => ["不知道", 0, question.standardAnswer]));
+});
+
 test("旧页面的回答和查看答案不能操作新题，只有匹配题目 ID 的回答能评分", async (t) => {
   const { piAgent } = await import("../../server/context.ts");
   const originalRun = piAgent.run;

@@ -20,7 +20,7 @@ export interface TurnResult {
   rollbackAnswer?: () => Promise<void>;
 }
 
-export async function handleInterviewMessage({ session, text, piAgent, agent, recordAnswer, listAttempts, onEvent, signal }: any): Promise<TurnResult> {
+export async function handleInterviewMessage({ session, text, piAgent, agent, recordAnswer, listAttempts, onEvent, signal, skipToNext }: any): Promise<TurnResult> {
   if (session.status !== "active") throw new Error("面试已结束");
   const input = text.trim();
   if (session.currentQuestionState === "answered" || session.currentQuestionState === "viewed" || session.currentQuestion?.revealed) {
@@ -33,7 +33,10 @@ export async function handleInterviewMessage({ session, text, piAgent, agent, re
     if (event?.type === EVENT.draft) { pendingDrafts.push(event); return; }
     onEvent?.(event);
   };
-  const decision = await piAgent.run({ session, text: input, onEvent: collectDraft, signal });
+  // 明确选择「不会」时直接记分。
+  const decision = skipToNext
+    ? { action: "answer", evaluation: { score: 0, comment: "本题选择了「不会」，计 0 分。" } }
+    : await piAgent.run({ session, text: input, onEvent: collectDraft, signal });
   signal?.throwIfAborted();
   if (decision.action === "followup") {
     pendingDrafts.forEach((event) => onEvent?.(event));
@@ -55,11 +58,13 @@ export async function handleInterviewMessage({ session, text, piAgent, agent, re
   session.currentQuestion = answeredQuestion;
   session.currentQuestionState = "answered";
   session.completedCount = (session.completedCount ?? 0) + 1;
-  let summaryMessages: Message[] = [];
-  if (session.mode === "written" && (session.paperIndex ?? 0) + 1 >= (session.paperQuestions?.length ?? 0)) {
+  let nextMessages: Message[] = [];
+  const lastPaperQuestion = session.mode === "written" && (session.paperIndex ?? 0) + 1 >= (session.paperQuestions?.length ?? 0);
+  if (skipToNext || lastPaperQuestion) {
     try {
-      // recordAnswer 已写入本次作答；此时读取总评数据才会包含末题。
-      summaryMessages = (await advanceInterview({ session, ending: true, agent, listAttempts })).messages;
+      // 先写入本次作答，切题或收尾时才能读到本题得分。
+      const next = skipToNext ? await skipToNext() : await advanceInterview({ session, ending: true, agent, listAttempts });
+      nextMessages = next.messages;
       signal?.throwIfAborted();
     } catch (error) {
       await saved?.rollback?.();
@@ -71,8 +76,8 @@ export async function handleInterviewMessage({ session, text, piAgent, agent, re
     rollbackAnswer: saved?.rollback,
     messages: [
       { role: "assistant" as const, kind: "evaluation", content: evaluation.comment, evaluation },
-      { role: "assistant", kind: "answer", content: session.currentQuestion?.standardAnswer || "（这道题暂无标准答案）" },
-      ...summaryMessages,
+      { role: "assistant", kind: "answer", content: answeredQuestion.standardAnswer || "（这道题暂无标准答案）" },
+      ...nextMessages,
     ] as Message[],
   };
 }
