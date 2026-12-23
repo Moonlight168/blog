@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, h, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { useRouter } from "vue-router";
 import { interviewCommand } from "../../shared/questions.ts";
 import { elapsedMs, PRESENCE_INTERVAL_MS, timerLabel } from "../../shared/timer.ts";
 import { NButton, NRadioButton, NRadioGroup, NCard, NEmpty, NInput, NModal, NSelect, NSpin, NSwitch, NTag, useMessage } from "naive-ui";
@@ -16,6 +17,7 @@ import ChatJumps from "../components/ChatJumps.vue";
 import OptimizeText from "../components/OptimizeText.vue";
 
 const toast = useMessage();
+const router = useRouter();
 // 模型输出一律按 markdown 渲染（含中文紧贴加粗的处理，见 web/markdown.ts）
 const loading = ref(true);
 const sending = ref(false);
@@ -1020,15 +1022,19 @@ async function send(value = draft.value) {
       // 等待期间可能已经输入下一条消息，取消或失败时不能覆盖它。
       if (!draft.value) draft.value = previous;
     });
-    if (submitted && active.value && !draft.value.trim() && session.value?.settings?.autoNext && session.value.mode !== "written"
-      && (session.value.completedCount ?? 0) > before) await act("next");
+    const current = session.value;
+    if (!submitted || !active.value || !current || (current.completedCount ?? 0) <= before) return;
+    const fullMock = current.settings?.full === true;
+    if (fullMock || (current.settings?.autoNext && current.mode !== "written" && !draft.value.trim())) {
+      await act("next", fullMock);
+    }
   } finally {
     pendingAction.value = "";
   }
 }
 
 /** 「下一题」「结束」「查看答案」是明确动作，直接告诉服务端，不经过模型判断。 */
-async function act(action: "next" | "end" | "reveal") {
+async function act(action: "next" | "end" | "reveal", keepDraft = false) {
   if (action === "next") {
     const questionMessageId = [...messages.value].reverse().find((item) => item.kind === "question")?.id;
     if (session.value?.currentQuestionState === "unanswered") {
@@ -1036,7 +1042,7 @@ async function act(action: "next" | "end" | "reveal") {
       skipConfirmOpen.value = true;
       return;
     }
-    return executeAction(action, { questionMessageId });
+    return executeAction(action, { questionMessageId }, keepDraft);
   }
   return executeAction(action);
 }
@@ -1047,7 +1053,7 @@ async function confirmSkip() {
   return executeAction("next", { skip: true, questionMessageId: skipQuestionMessageId });
 }
 
-async function executeAction(action: "next" | "end" | "reveal", extra: Record<string, unknown> = {}) {
+async function executeAction(action: "next" | "end" | "reveal", extra: Record<string, unknown> = {}, keepDraft = false) {
   // 切题时先收掉还在跑的语音：否则迟到的识别/转写结果会写进下一题的输入框，
   // 看起来像一串杂音，还会把输入框撑高
   if (holdingVoice.value || mediaRecorder || voiceActive || transcribing.value || pendingVoiceAudio.value) cancelCapture();
@@ -1057,7 +1063,7 @@ async function executeAction(action: "next" | "end" | "reveal", extra: Record<st
   pendingAction.value = action;
   try {
     const done = await submit({ action, ...extra });
-    if (done && action === "next" && draft.value === previousDraft) draft.value = "";
+    if (done && action === "next" && !keepDraft && draft.value === previousDraft) draft.value = "";
     return done;
   } finally {
     pendingAction.value = "";
@@ -1287,7 +1293,7 @@ onBeforeUnmount(() => {
                 <n-select v-model:value="project" :disabled="locked" :options="PROJECT_OPTIONS" />
               </template>
               <div v-if="selectedMode !== 'written'" class="switch-row"><label>智能连续追问</label><n-switch v-model:value="adaptive" :disabled="locked" /></div>
-              <div v-if="selectedMode !== 'written'" class="switch-row"><label>自动进入下一题</label><n-switch v-model:value="autoNext" :disabled="locked" /></div>
+              <div v-if="!full && selectedMode !== 'written'" class="switch-row"><label>自动进入下一题</label><n-switch v-model:value="autoNext" :disabled="locked" /></div>
               <div class="switch-row">
                 <label>语音识别</label>
                 <n-select v-model:value="voiceEngine" size="small" style="width: 180px" :render-label="renderSelectLabel" :options="voiceEngineOptions" />
@@ -1315,6 +1321,7 @@ onBeforeUnmount(() => {
       <div class="chat-head">
         <div><div class="eyebrow">LIVE SESSION</div><h2>{{ sessionTitle }}</h2><small v-if="session && !session.settings?.full">专项练习 · 第 {{ sessionRound }} 轮</small></div>
         <div class="session-meta">
+          <n-button v-if="finished && session?.settings?.full && session.completedCount" size="small" type="primary" @click="router.push('/history/' + session.id)">逐题回顾</n-button>
           <n-button size="tiny" quaternary :loading="introLoading" @click="openIntro()">自我介绍</n-button>
           <n-tag v-if="session" :type="statusType">{{ statusText }}</n-tag><span v-if="session" title="已用时间" class="timer" :class="{ paused: timerPaused }">{{ timerText }}</span>
         </div>
@@ -1323,7 +1330,7 @@ onBeforeUnmount(() => {
         <div ref="chat" class="messages">
         <div v-if="!messages.length" class="welcome">
           <div class="welcome-orb">问</div><h2>准备好，把理解说出来</h2>
-          <p v-if="full">每场按简历和所选面试形式独立出题，结束后统一查看点评和答案。</p>
+          <p v-if="full">作答后自动进入下一题，面试结束后可逐题查看点评和标准答案。</p>
           <p v-else>答完可查看点评和标准答案，再点「下一题」继续。</p>
         </div>
         <article v-for="(message, index) in messages" :key="message.id ?? -index - 1" class="message" :class="[message.role, message.kind]">

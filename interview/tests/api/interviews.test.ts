@@ -470,19 +470,37 @@ test("旧页面的回答和查看答案不能操作新题，只有匹配题目 I
   assert.deepEqual(scored, ["第二题？"]);
 });
 
-test("完整模拟仅在结束后公开评分和答案，暂停也不会泄露", async (t) => {
+test("完整模拟结束后公开每题点评和标准答案，暂停时仍隐藏", async (t) => {
+  const { agent } = await import("../../server/context.ts");
+  const originalSummarize = agent.summarize;
+  agent.summarize = async () => "本场总评";
+  t.after(() => { agent.summarize = originalSummarize; });
+  const attempts = [
+    { id: 1, questionTitle: "第一题？", standardAnswer: "第一题标准答案",
+      evaluation: JSON.stringify({ score: 80, comment: "第一题点评" }) },
+    { id: 2, questionTitle: "第二题？", standardAnswer: "第二题标准答案",
+      evaluation: JSON.stringify({ score: 90, comment: "第二题点评" }) },
+  ];
+  const messages = attempts.flatMap((attempt) => [
+    { kind: "question", content: attempt.questionTitle },
+    { kind: "evaluation", content: JSON.parse(attempt.evaluation).comment },
+    { kind: "answer", content: attempt.standardAnswer },
+  ]);
   let status = "active";
   DatabaseSync.statement = (sql) => {
     if (sql.startsWith("SELECT * FROM sessions")) return { get: () => ({
       id: "full-test", status, started_at: new Date().toISOString(),
-      settings: JSON.stringify({ full: true }), current_question: JSON.stringify({ title: "题目？", standardAnswer: "隐藏答案" }),
+      settings: JSON.stringify({ full: true }), current_question: JSON.stringify({
+        title: attempts[1].questionTitle, standardAnswer: attempts[1].standardAnswer,
+      }),
       paper_questions: JSON.stringify([{ title: "未来题", standardAnswer: "未来答案" }]),
     }) };
     if (sql.startsWith("INSERT INTO sessions")) return { run: (...args) => { status = String(args[6]); } };
-    if (sql.includes("FROM messages")) return { all: () => [
-      { kind: "question", content: "题目？" }, { kind: "answer", content: "隐藏答案" },
-      { kind: "evaluation", content: "隐藏点评" },
-    ] };
+    if (sql.startsWith("INSERT INTO messages")) return { run: (_id, _role, kind, content) => {
+      messages.push({ kind: String(kind), content: String(content) });
+    } };
+    if (sql.includes("FROM messages")) return { all: () => messages };
+    if (sql.includes("FROM attempts")) return { all: () => attempts };
     throw new Error(`未预期的查询：${sql}`);
   };
   const base = await serveRoutes(t, routes);
@@ -490,15 +508,25 @@ test("完整模拟仅在结束后公开评分和答案，暂停也不会泄露",
     const response = await fetch(base + path, { method });
     assert.equal(response.status, 200);
     const result = await response.text();
-    assert.match(result, /题目？/);
-    assert.doesNotMatch(result, /隐藏答案|隐藏点评|未来答案/);
+    assert.match(result, /第二题？/);
+    assert.doesNotMatch(result, /标准答案|点评|未来答案/);
     assert.equal(JSON.parse(result).session.currentQuestionState, "answered");
   }
   const report = await fetch(base + API.interviewReport("full-test"));
   assert.equal(report.status, 409);
-  status = "completed";
-  const result = await (await fetch(base + API.interview("full-test"))).text();
-  assert.match(result, /隐藏答案/);
+  const ended = await fetch(base + API.interviewMessages("full-test"), {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "end" }),
+  });
+  assert.equal(ended.status, 200);
+  const result = await ended.json();
+  assert.equal(result.session.status, "completed");
+  assert.deepEqual(result.messages.filter((message: { kind: string }) => ["evaluation", "answer"].includes(message.kind))
+    .map((message: { content: string }) => message.content), ["第一题点评", "第一题标准答案", "第二题点评", "第二题标准答案"]);
+  const completedReport = await fetch(base + API.interviewReport("full-test"));
+  assert.equal(completedReport.status, 200);
+  const detail = await completedReport.json();
+  assert.deepEqual(detail.attempts.map((attempt: { standardAnswer: string; evaluation: { comment: string } }) =>
+    [attempt.standardAnswer, attempt.evaluation.comment]), [["第一题标准答案", "第一题点评"], ["第二题标准答案", "第二题点评"]]);
 });
 
 test("完整技术模拟可直接开始，忽略上次的练习范围与项目侧重", async (t) => {

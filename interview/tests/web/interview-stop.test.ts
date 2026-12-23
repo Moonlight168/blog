@@ -44,6 +44,47 @@ test("取消发送恢复旧草稿，但不覆盖等待期间输入的新草稿",
   }
 });
 
+test("完整模拟有效作答后自动切题，答疑和结束后不切题", async () => {
+  const source = fs.readFileSync(new URL("../../web/pages/InterviewWorkspace.vue", import.meta.url), "utf8");
+  const sendSource = source.match(/async function send\(value = draft.value\) \{[\s\S]*?\n\}/)?.[0];
+  assert.ok(sendSource);
+  const code = ts.transpileModule(sendSource, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  for (const scenario of [
+    { mode: "interview", full: true, next: true },
+    { mode: "hr", full: true, next: true },
+    { mode: "coding", full: true, next: true, newDraft: "等待期间输入" },
+    { mode: "written", full: true, next: true },
+    { mode: "written", full: true, finished: true, next: false },
+    { mode: "interview", full: true, clarification: true, next: false },
+    { mode: "interview", full: true, failed: true, next: false },
+    { mode: "interview", full: false, next: false },
+    { mode: "interview", full: false, autoNext: true, next: true },
+    { mode: "interview", full: false, autoNext: true, newDraft: "继续补充", next: false },
+    { mode: "written", full: false, autoNext: true, next: false },
+  ]) {
+    const actions: unknown[][] = [];
+    const draft = { value: "我的回答" };
+    const active = { value: true };
+    const session = { value: { mode: scenario.mode, completedCount: 1, settings: {
+      full: scenario.full, autoNext: Boolean(scenario.autoNext),
+    } } };
+    const deps = {
+      draft, active, session, sending: { value: false }, pausing: { value: false },
+      paused: { value: false }, pendingAction: { value: "" }, interviewCommand: () => null,
+      act: (...args: unknown[]) => { actions.push(args); },
+      submit: async () => {
+        draft.value = scenario.newDraft ?? "";
+        if (!scenario.clarification && !scenario.failed) session.value.completedCount++;
+        active.value = !scenario.finished;
+        return !scenario.failed;
+      },
+    };
+    const send = new Function(...Object.keys(deps), `${code}; return send;`)(...Object.values(deps));
+    await send();
+    assert.deepEqual(actions, scenario.next ? [["next", scenario.full]] : [], JSON.stringify(scenario));
+  }
+});
+
 test("发送期间主按钮显示停止，空草稿不影响停止入口", async () => {
   const source = fs.readFileSync(new URL("../../web/pages/InterviewWorkspace.vue", import.meta.url), "utf8");
   const toolbar = source.match(/<div class="composer-actions">[\s\S]*?<\/div>/)?.[0];

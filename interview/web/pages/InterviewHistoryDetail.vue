@@ -165,8 +165,7 @@ onMounted(async () => { try { detail.value = await api(API.interviewReport(Strin
               <h4>我的回答</h4>
               <p>{{ attempt.rawAnswer }}</p>
             </div>
-            <!-- 点评默认收起，需要时展开对照 -->
-            <details v-if="!attempt.revealed" class="fold">
+            <details v-if="!attempt.revealed" class="fold" :open="detail.session.settings?.full">
               <summary class="fold-summary">面试官点评</summary>
               <!-- eslint-disable-next-line vue/no-v-html -- markdown-it 以 html:false 渲染，已转义原始 HTML -->
               <div class="attempt-comment" v-html="renderMarkdown(attempt.evaluation.comment)" />
