@@ -25,6 +25,7 @@ const ROUTE_CHUNKS: Array<() => Promise<unknown>> = [
   () => import("./pages/InterviewHistory.vue"),
   () => import("./pages/InterviewHistoryDetail.vue"),
   () => import("./pages/MyProjects.vue"),
+  () => import("./pages/HourlyWage.vue"),
   () => import("./pages/RealInterviewDetail.vue"),
   () => import("./pages/Review.vue"),
   () => import("./pages/RetrievalPreview.vue"),

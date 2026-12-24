@@ -9,6 +9,7 @@ export const router = createRouter({
     { path: "/history", component: () => import("./pages/InterviewHistory.vue") },
     { path: "/history/:id", component: () => import("./pages/InterviewHistoryDetail.vue") },
     { path: "/projects", component: () => import("./pages/MyProjects.vue") },
+    { path: "/hourly-wage", component: () => import("./pages/HourlyWage.vue") },
     { path: "/tips", component: () => import("./pages/InterviewTips.vue") },
     { path: "/real-interview/:id", component: () => import("./pages/RealInterviewDetail.vue") },
     { path: "/review", component: () => import("./pages/Review.vue") },

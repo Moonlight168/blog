@@ -64,6 +64,14 @@ export function openDatabase(file: string): Db {
       session_id TEXT PRIMARY KEY, summary TEXT NOT NULL DEFAULT '',
       through_message_id INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL
     );
+    -- 时薪计算器保存的历史岗位：只存原始输入，时薪结果按 shared/hourly-wage.ts 的公式实时算
+    CREATE TABLE IF NOT EXISTS hourly_wage_jobs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL,
+      monthly_salary REAL NOT NULL, work_days REAL NOT NULL,
+      daily_work_hours REAL NOT NULL, commute_minutes REAL NOT NULL,
+      lunch_minutes REAL NOT NULL, note TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+    );
   `);
   const columns = new Set(db.prepare("PRAGMA table_info(sessions)").all().map((row) => String(row.name)));
   // 目标 JD：出题与总评都会带上它

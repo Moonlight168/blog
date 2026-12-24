@@ -39,6 +39,10 @@ export const API = {
   /** 「我的项目」复习页：正文存在私有目录，接口只读返回 */
   projects: "/api/projects",
 
+  /** 时薪计算器：保存的历史岗位 */
+  hourlyWages: "/api/hourly-wages",
+  hourlyWage: (id: number) => `/api/hourly-wages/${id}`,
+
   // 面试
   interviews: "/api/interviews",
   interview: (id: string) => `/api/interviews/${id}`,
@@ -75,6 +79,7 @@ export const API = {
  * 这边是「还没填参数的形状」（服务端用）。混在一起就得靠 as 强转绕过类型。
  */
 export const PATTERN = {
+  hourlyWage: "/api/hourly-wages/:id",
   document: "/api/documents/:kind",
   documentRevise: "/api/documents/:kind/revise",
   documentReviseStatus: "/api/documents/:kind/revise/status",

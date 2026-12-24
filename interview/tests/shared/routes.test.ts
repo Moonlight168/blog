@@ -13,6 +13,10 @@ test("实时面试与逐题报告不会撞车", () => {
   assert.equal(API.interviewReport("abc"), "/api/interviews/abc/report");
 });
 
+test("时薪岗位路径带上记录编号", () => {
+  assert.equal(API.hourlyWage(3), "/api/hourly-wages/3");
+});
+
 test("归档路径带上题号", () => {
   assert.equal(API.interviewArchiveAnswer("s1", 3), "/api/interviews/s1/answers/3/archive");
 });
