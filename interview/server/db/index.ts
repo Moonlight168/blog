@@ -67,12 +67,42 @@ export function openDatabase(file: string): Db {
     -- 时薪计算器保存的历史岗位：只存原始输入，时薪结果按 shared/hourly-wage.ts 的公式实时算
     CREATE TABLE IF NOT EXISTS hourly_wage_jobs (
       id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL,
-      monthly_salary REAL NOT NULL, work_days REAL NOT NULL,
-      daily_work_hours REAL NOT NULL, commute_minutes REAL NOT NULL,
-      lunch_minutes REAL NOT NULL, note TEXT NOT NULL DEFAULT '',
-      created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+      salary_period TEXT NOT NULL DEFAULT 'month', salary_amount REAL NOT NULL,
+      work_days REAL NOT NULL,
+      work_start_minutes INTEGER NOT NULL DEFAULT 540, work_end_minutes INTEGER NOT NULL DEFAULT 1080,
+      commute_one_way_minutes REAL NOT NULL, lunch_minutes REAL NOT NULL,
+      note TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL
     );
   `);
+  // 时薪岗位表在早期版本里固定存月薪、往返通勤与每日净工时，这里原地迁移到新口径
+  const wageColumns = new Set(db.prepare("PRAGMA table_info(hourly_wage_jobs)").all().map((row) => String(row.name)));
+  if (!wageColumns.has("salary_amount") && wageColumns.has("monthly_salary")) {
+    db.exec("ALTER TABLE hourly_wage_jobs RENAME COLUMN monthly_salary TO salary_amount");
+    wageColumns.delete("monthly_salary");
+    wageColumns.add("salary_amount");
+  }
+  if (!wageColumns.has("salary_period")) {
+    db.exec("ALTER TABLE hourly_wage_jobs ADD COLUMN salary_period TEXT NOT NULL DEFAULT 'month'");
+  }
+  if (!wageColumns.has("commute_one_way_minutes") && wageColumns.has("commute_minutes")) {
+    db.exec("ALTER TABLE hourly_wage_jobs RENAME COLUMN commute_minutes TO commute_one_way_minutes");
+    // 旧数据存的是往返分钟，换算回单程
+    db.exec("UPDATE hourly_wage_jobs SET commute_one_way_minutes = commute_one_way_minutes / 2");
+  }
+  if (!wageColumns.has("work_start_minutes")) {
+    db.exec("ALTER TABLE hourly_wage_jobs ADD COLUMN work_start_minutes INTEGER NOT NULL DEFAULT 540");
+    db.exec("ALTER TABLE hourly_wage_jobs ADD COLUMN work_end_minutes INTEGER NOT NULL DEFAULT 1080");
+    if (wageColumns.has("daily_work_hours")) {
+      // 旧数据按净工时存：倒推出 09:00 上班、下班 = 上班 + 净工时 + 午休（不超过当天 23:59）
+      db.exec(`UPDATE hourly_wage_jobs SET
+        work_start_minutes = 540,
+        work_end_minutes = MIN(1439, 540 + CAST(ROUND(daily_work_hours * 60 + lunch_minutes) AS INTEGER))`);
+    }
+  }
+  if (wageColumns.has("daily_work_hours")) {
+    // 旧列是 NOT NULL 且没有默认值，留着会让新插入（不写这一列）直接报错；回填完就删掉
+    db.exec("ALTER TABLE hourly_wage_jobs DROP COLUMN daily_work_hours");
+  }
   const columns = new Set(db.prepare("PRAGMA table_info(sessions)").all().map((row) => String(row.name)));
   // 目标 JD：出题与总评都会带上它
   if (!columns.has("jd_path")) db.exec("ALTER TABLE sessions ADD COLUMN jd_path TEXT NOT NULL DEFAULT ''");

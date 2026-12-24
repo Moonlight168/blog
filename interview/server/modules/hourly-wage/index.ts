@@ -1,13 +1,20 @@
 /**
- * 时薪计算器：保存历史就业的岗位（公司 / 岗位、月薪、工作天数、每日工时、通勤、午休）。
+ * 时薪计算器：保存历史就业的岗位（公司 / 岗位、薪资、工作天数、上下班时间、单程通勤、午休）。
  *
  * 只落原始输入，表面时薪与实际时薪都按 shared/hourly-wage.ts 的同一套公式实时计算。
+ * 每日工时由「下班 − 上班 − 午休」得出，不包含午休。
  * 模块不依赖 HTTP：参数不合法抛 HourlyWageInputError，记录不存在抛 HourlyWageNotFoundError，
  * 由 api/ 层翻译成对应状态码。
  */
 
 import { asRow, asRows, type Db } from "../../db/index.ts";
-import type { HourlyWageInput, HourlyWageJob } from "../../../shared/hourly-wage.ts";
+import {
+  DAY_MINUTES,
+  workSpanMinutes,
+  type HourlyWageInput,
+  type HourlyWageJob,
+  type SalaryPeriod,
+} from "../../../shared/hourly-wage.ts";
 
 export class HourlyWageInputError extends Error {}
 export class HourlyWageNotFoundError extends Error {}
@@ -15,10 +22,12 @@ export class HourlyWageNotFoundError extends Error {}
 interface HourlyWageJobRow {
   id: number;
   name: string;
-  monthly_salary: number;
+  salary_period: string;
+  salary_amount: number;
   work_days: number;
-  daily_work_hours: number;
-  commute_minutes: number;
+  work_start_minutes: number;
+  work_end_minutes: number;
+  commute_one_way_minutes: number;
   lunch_minutes: number;
   note: string;
   created_at: string;
@@ -28,10 +37,10 @@ interface HourlyWageJobRow {
 const LIMITS = {
   nameLength: 60,
   noteLength: 200,
-  monthlySalary: 1_000_000,
+  salaryAmount: 1_000_000,
   workDays: 31,
-  dailyWorkHours: 24,
-  minutes: 720,
+  commuteOneWayMinutes: 360,
+  lunchMinutes: 720,
 } as const;
 
 function toNumber(value: unknown): number {
@@ -52,6 +61,14 @@ function checkRange(value: number, min: number, max: number, label: string, unit
   return value;
 }
 
+function checkClock(value: unknown, label: string): number {
+  const minutes = toNumber(value);
+  if (!Number.isInteger(minutes) || minutes < 0 || minutes >= DAY_MINUTES) {
+    throw new HourlyWageInputError(`${label}不合法，需要 00:00 到 23:59 之间的时间`);
+  }
+  return minutes;
+}
+
 /** 校验并规整一份岗位输入；前端传来的数字可能是字符串，这里统一转成数值 */
 export function parseHourlyWageInput(raw: unknown): HourlyWageInput {
   const body = (raw ?? {}) as Record<string, unknown>;
@@ -66,14 +83,30 @@ export function parseHourlyWageInput(raw: unknown): HourlyWageInput {
     throw new HourlyWageInputError(`备注不能超过 ${LIMITS.noteLength} 个字`);
   }
 
+  const period = body.salaryPeriod;
+  if (period !== "month" && period !== "day") {
+    throw new HourlyWageInputError("薪资要选按月或按天");
+  }
+  const salaryPeriod: SalaryPeriod = period;
+
+  const workStartMinutes = checkClock(body.workStartMinutes, "上班时间");
+  const workEndMinutes = checkClock(body.workEndMinutes, "下班时间");
+  const lunchMinutes = round2(checkRange(toNumber(body.lunchMinutes), 0, LIMITS.lunchMinutes, "每日午休", " 分钟"));
+
+  const span = workSpanMinutes(workStartMinutes, workEndMinutes);
+  if (span <= 0) throw new HourlyWageInputError("下班时间要晚于上班时间");
+  if (lunchMinutes >= span) throw new HourlyWageInputError("午休时长不能大于等于在岗时长");
+
   return {
     name,
     note,
-    monthlySalary: round2(checkRange(toNumber(body.monthlySalary), 0.01, LIMITS.monthlySalary, "月薪", " 元")),
+    salaryPeriod,
+    salaryAmount: round2(checkRange(toNumber(body.salaryAmount), 0.01, LIMITS.salaryAmount, "薪资", " 元")),
     workDays: round2(checkRange(toNumber(body.workDays), 1, LIMITS.workDays, "每月工作天数", " 天")),
-    dailyWorkHours: round2(checkRange(toNumber(body.dailyWorkHours), 0.5, LIMITS.dailyWorkHours, "每日工作时长", " 小时")),
-    commuteMinutes: round2(checkRange(toNumber(body.commuteMinutes), 0, LIMITS.minutes, "每日往返通勤", " 分钟")),
-    lunchMinutes: round2(checkRange(toNumber(body.lunchMinutes), 0, LIMITS.minutes, "每日午休", " 分钟")),
+    workStartMinutes,
+    workEndMinutes,
+    commuteOneWayMinutes: round2(checkRange(toNumber(body.commuteOneWayMinutes), 0, LIMITS.commuteOneWayMinutes, "单程通勤", " 分钟")),
+    lunchMinutes,
   };
 }
 
@@ -81,10 +114,12 @@ function rowToJob(row: HourlyWageJobRow): HourlyWageJob {
   return {
     id: Number(row.id),
     name: row.name,
-    monthlySalary: Number(row.monthly_salary),
+    salaryPeriod: row.salary_period === "day" ? "day" : "month",
+    salaryAmount: Number(row.salary_amount),
     workDays: Number(row.work_days),
-    dailyWorkHours: Number(row.daily_work_hours),
-    commuteMinutes: Number(row.commute_minutes),
+    workStartMinutes: Number(row.work_start_minutes),
+    workEndMinutes: Number(row.work_end_minutes),
+    commuteOneWayMinutes: Number(row.commute_one_way_minutes),
     lunchMinutes: Number(row.lunch_minutes),
     note: row.note ?? "",
     createdAt: row.created_at,
@@ -100,10 +135,12 @@ export function createHourlyWageJob(db: Db, raw: unknown): HourlyWageJob {
   const input = parseHourlyWageInput(raw);
   const now = new Date().toISOString();
   const result = db.prepare(`INSERT INTO hourly_wage_jobs
-    (name,monthly_salary,work_days,daily_work_hours,commute_minutes,lunch_minutes,note,created_at,updated_at)
-    VALUES(?,?,?,?,?,?,?,?,?)`)
-    .run(input.name, input.monthlySalary, input.workDays, input.dailyWorkHours,
-      input.commuteMinutes, input.lunchMinutes, input.note, now, now);
+    (name,salary_period,salary_amount,work_days,work_start_minutes,work_end_minutes,
+     commute_one_way_minutes,lunch_minutes,note,created_at,updated_at)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?)`)
+    .run(input.name, input.salaryPeriod, input.salaryAmount, input.workDays,
+      input.workStartMinutes, input.workEndMinutes, input.commuteOneWayMinutes,
+      input.lunchMinutes, input.note, now, now);
   return { id: Number(result.lastInsertRowid), ...input, createdAt: now, updatedAt: now };
 }
 
@@ -112,10 +149,11 @@ export function updateHourlyWageJob(db: Db, id: number, raw: unknown): HourlyWag
   if (!existing) throw new HourlyWageNotFoundError("岗位记录不存在");
   const input = parseHourlyWageInput(raw);
   const now = new Date().toISOString();
-  db.prepare(`UPDATE hourly_wage_jobs SET name=?,monthly_salary=?,work_days=?,daily_work_hours=?,
-    commute_minutes=?,lunch_minutes=?,note=?,updated_at=? WHERE id=?`)
-    .run(input.name, input.monthlySalary, input.workDays, input.dailyWorkHours,
-      input.commuteMinutes, input.lunchMinutes, input.note, now, id);
+  db.prepare(`UPDATE hourly_wage_jobs SET name=?,salary_period=?,salary_amount=?,work_days=?,
+    work_start_minutes=?,work_end_minutes=?,commute_one_way_minutes=?,lunch_minutes=?,note=?,updated_at=? WHERE id=?`)
+    .run(input.name, input.salaryPeriod, input.salaryAmount, input.workDays,
+      input.workStartMinutes, input.workEndMinutes, input.commuteOneWayMinutes,
+      input.lunchMinutes, input.note, now, id);
   return { id, ...input, createdAt: existing.created_at, updatedAt: now };
 }
 
