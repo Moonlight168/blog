@@ -956,9 +956,10 @@ main { height: calc(100vh - 72px); height: calc(100dvh - 72px); }
   .wage-money-wrap { flex: 1 1 0; gap: 8px; }
   .wage-money-wrap em { font-size: 13px; }
   .wage-schedule { gap: 8px; }
-  .wage-days-wrap { margin-left: 0; gap: 8px; }
-  .wage-days-wrap input { width: 84px; height: 42px; }
-  .wage-days-wrap em { font-size: 13px; }
+  .wage-days-wrap { position: relative; width: 100%; justify-content: center; margin-left: 0; gap: 0; }
+  .wage-days-wrap input { width: 84px; height: 42px; padding: 0 6px; text-align: center; }
+  /* 「天」脱离文档流，避免把输入框本身挤偏，输入框相对整行真正居中 */
+  .wage-days-wrap em { position: absolute; left: calc(50% + 42px + 8px); font-size: 13px; }
   .wage-time-row { gap: 8px; }
   .wage-time-row select { flex: 1 1 0; min-width: 0; height: 44px; padding: 0 30px 0 12px; font-size: 16px; }
   .wage-time-row > em { font-size: 13px; }
