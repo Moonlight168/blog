@@ -84,7 +84,6 @@ test("时薪计算器展示月/日薪切换、上下班时间范围、单程通�
   assert.match(html, /每日工时 \+ 单程通勤 × 2 \+ 午休/);
   assert.match(html, /通勤 1 小时/);
   // 单程通勤 / 午休满 60 分钟时展示为小时
-  assert.match(html, /单程通勤 30 分钟/);
   assert.match(html, /午休 1 小时/);
   // 每日工时用上下班时间范围表达，不含午休：09:00–18:00 扣午休 60 分钟 → 8 小时
   assert.match(html, /每日工时不包含午休：下班时间 − 上班时间 − 午休 = 净工时/);
@@ -105,8 +104,12 @@ test("时薪计算器展示月/日薪切换、上下班时间范围、单程通�
   assert.match(html, /每月 <strong>220\.0 小时<\/strong>/);
   assert.match(html, /星辰科技 · Java 实习生/);
   assert.match(html, /2026 暑期实习/);
-  assert.match(html, /月薪 ¥8800\.00/);
-  assert.match(html, /双休 22 天\/月/);
+  // 历史岗位的薪资、制度、时间、通勤、午休按小标签展示
+  assert.match(html, /class="wage-row-params"/);
+  assert.match(html, /<em>月薪<\/em>\s*¥8800\.00/);
+  assert.match(html, /<em>双休<\/em>22 天\/月/);
+  assert.match(html, /<em>单程通勤<\/em>30 分钟/);
+  assert.match(html, /<em>午休<\/em>1 小时/);
   // 历史岗位可以按实际时薪 / 表面时薪排序
   assert.match(html, /按实际时薪/);
   assert.match(html, /按表面时薪/);

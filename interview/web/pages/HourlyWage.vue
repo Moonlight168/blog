@@ -513,9 +513,21 @@ onMounted(() => {
               <span v-if="card.job.id === bestJobId" class="wage-tag">实际最高</span>
             </div>
             <p v-if="card.job.note" class="wage-row-note">{{ card.job.note }}</p>
-            <p class="wage-row-params">
-              {{ card.job.salaryPeriod === "day" ? "日薪" : "月薪" }} {{ money(card.job.salaryAmount) }}<template v-if="card.job.salaryPeriod === 'day'">（≈ 月薪 {{ money(card.breakdown.monthlySalary) }}）</template> · {{ card.schedule }} {{ card.job.workDays }} 天/月 · {{ formatClock(card.job.workStartMinutes) }}–{{ formatClock(card.job.workEndMinutes) }} · 单程通勤 {{ minutesLabel(card.job.commuteOneWayMinutes) }} · 午休 {{ minutesLabel(card.job.lunchMinutes) }}
-            </p>
+            <div class="wage-row-params">
+              <span class="wage-fact-group">
+                <span class="wage-fact">
+                  <em>{{ card.job.salaryPeriod === "day" ? "日薪" : "月薪" }}</em>
+                  {{ money(card.job.salaryAmount) }}
+                  <small v-if="card.job.salaryPeriod === 'day'">≈ 月薪 {{ money(card.breakdown.monthlySalary) }}</small>
+                </span>
+                <span class="wage-fact"><em>{{ card.schedule }}</em>{{ card.job.workDays }} 天/月</span>
+              </span>
+              <span class="wage-fact-group">
+                <span class="wage-fact">{{ formatClock(card.job.workStartMinutes) }}–{{ formatClock(card.job.workEndMinutes) }}</span>
+                <span class="wage-fact"><em>单程通勤</em>{{ minutesLabel(card.job.commuteOneWayMinutes) }}</span>
+                <span class="wage-fact"><em>午休</em>{{ minutesLabel(card.job.lunchMinutes) }}</span>
+              </span>
+            </div>
           </div>
 
           <div class="wage-row-rates">

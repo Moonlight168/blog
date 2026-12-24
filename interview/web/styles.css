@@ -912,7 +912,12 @@ main { height: calc(100vh - 72px); height: calc(100dvh - 72px); }
 .wage-row-title h3 { margin: 0; color: #1f2b27; font-size: 14.5px; font-weight: 600; line-height: 1.5; overflow-wrap: anywhere; }
 .wage-tag { padding: 1px 7px; border: 1px solid #ecd9a8; border-radius: 999px; color: #96711f; font-size: 10px; font-weight: 600; letter-spacing: .04em; white-space: nowrap; }
 .wage-row-note { margin: 3px 0 0; color: #8a938f; font-size: 11.5px; line-height: 1.5; overflow-wrap: anywhere; }
-.wage-row-params { margin: 6px 0 0; color: #9aa19d; font-size: 11.5px; line-height: 1.65; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+/* 历史岗位信息：薪资、制度、时间、通勤、午休各一个浅底小标签，换行时不出现落单的分隔符 */
+.wage-row-params { display: flex; flex-wrap: wrap; gap: 6px 12px; margin: 8px 0 0; }
+.wage-fact-group { display: inline-flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.wage-fact { display: inline-flex; align-items: baseline; gap: 4px; padding: 3px 8px; border-radius: 6px; background: #f1eee5; color: #3f4c47; font-size: 11.5px; line-height: 1.55; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.wage-fact em { color: #8a8f87; font-style: normal; }
+.wage-fact small { color: #8a8f87; font-size: 10.5px; }
 /* 表面时薪 / 实际时薪：同一张 3 列 2 行网格，标签同一行、金额同一条基线，字号差也不上下错位 */
 .wage-row-rates { display: grid; grid-template-columns: auto auto auto; justify-content: start; align-items: baseline; row-gap: 3px; column-gap: 5px; }
 .wage-row-rates > div { display: contents; }
@@ -998,7 +1003,9 @@ main { height: calc(100vh - 72px); height: calc(100dvh - 72px); }
   .wage-row-title h3 { font-size: 16px; }
   .wage-tag { padding: 1px 8px; font-size: 11px; }
   .wage-row-note { font-size: 13px; }
-  .wage-row-params { margin-top: 6px; color: #8a938f; font-size: 13px; line-height: 1.65; }
+  .wage-row-params { gap: 6px 10px; margin-top: 8px; }
+  .wage-fact { padding: 3px 8px; font-size: 12.5px; }
+  .wage-fact small { font-size: 11.5px; }
   .wage-row-rates { grid-area: rates; row-gap: 4px; column-gap: 5px; }
   .wage-row-rates > div > span { font-size: 12px; }
   .wage-row-rates strong { font-size: 16px; }
