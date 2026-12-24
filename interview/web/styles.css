@@ -913,14 +913,16 @@ main { height: calc(100vh - 72px); height: calc(100dvh - 72px); }
 .wage-tag { padding: 1px 7px; border: 1px solid #ecd9a8; border-radius: 999px; color: #96711f; font-size: 10px; font-weight: 600; letter-spacing: .04em; white-space: nowrap; }
 .wage-row-note { margin: 3px 0 0; color: #8a938f; font-size: 11.5px; line-height: 1.5; overflow-wrap: anywhere; }
 .wage-row-params { margin: 6px 0 0; color: #9aa19d; font-size: 11.5px; line-height: 1.65; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-.wage-row-rates { display: flex; align-items: baseline; gap: 22px; }
-.wage-row-rates > div { display: flex; flex-direction: column; gap: 2px; }
-.wage-row-rates span { color: #a0a6a2; font-size: 10.5px; letter-spacing: .04em; }
-.wage-row-rates strong { color: #5f6a66; font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.wage-row-rates .actual { flex-direction: row; align-items: baseline; flex-wrap: wrap; column-gap: 5px; }
-.wage-row-rates .actual span { flex: 0 0 100%; }
-.wage-row-rates .actual strong { color: #173f36; font-family: Georgia, "STSong", serif; font-size: 20px; font-weight: 600; letter-spacing: -.01em; }
-.wage-row-rates .actual small { color: #b17c25; font-size: 11px; font-weight: 600; }
+/* 表面时薪 / 实际时薪：同一张 3 列 2 行网格，标签同一行、金额同一条基线，字号差也不上下错位 */
+.wage-row-rates { display: grid; grid-template-columns: auto auto auto; justify-content: start; align-items: baseline; row-gap: 3px; column-gap: 5px; }
+.wage-row-rates > div { display: contents; }
+.wage-row-rates > div > span { grid-row: 1; color: #a0a6a2; font-size: 10.5px; line-height: 1.35; letter-spacing: .04em; white-space: nowrap; }
+.wage-row-rates > div:first-child > span, .wage-row-rates > div:first-child > strong { grid-column: 1; }
+.wage-row-rates > div:first-child > strong { grid-row: 2; }
+.wage-row-rates strong { color: #5f6a66; font-size: 15px; font-weight: 600; line-height: 1.15; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.wage-row-rates .actual > span { grid-column: 2; grid-row: 1; padding-left: 17px; }
+.wage-row-rates .actual > strong { grid-column: 2; grid-row: 2; padding-left: 17px; color: #173f36; font-family: Georgia, "STSong", serif; font-size: 20px; font-weight: 600; letter-spacing: -.01em; }
+.wage-row-rates .actual > small { grid-column: 3; grid-row: 2; color: #b17c25; font-size: 11px; font-weight: 600; line-height: 1.15; white-space: nowrap; }
 .wage-row-actions { display: flex; align-items: center; gap: 2px; }
 .wage-row-act { padding: 5px 8px; border: 0; border-radius: 7px; background: transparent; color: #9aa19d; font: inherit; font-size: 12px; cursor: pointer; transition: color .15s ease, background .15s ease; }
 .wage-row-act:hover { background: #f3f0e8; color: #1f2b27; }
@@ -997,11 +999,12 @@ main { height: calc(100vh - 72px); height: calc(100dvh - 72px); }
   .wage-tag { padding: 1px 8px; font-size: 11px; }
   .wage-row-note { font-size: 13px; }
   .wage-row-params { margin-top: 6px; color: #8a938f; font-size: 13px; line-height: 1.65; }
-  .wage-row-rates { grid-area: rates; align-items: flex-end; gap: 18px; }
-  .wage-row-rates span { font-size: 12px; }
+  .wage-row-rates { grid-area: rates; row-gap: 4px; column-gap: 5px; }
+  .wage-row-rates > div > span { font-size: 12px; }
   .wage-row-rates strong { font-size: 16px; }
-  .wage-row-rates .actual strong { font-size: 22px; }
-  .wage-row-rates .actual small { font-size: 12px; }
+  .wage-row-rates .actual > span, .wage-row-rates .actual > strong { padding-left: 13px; }
+  .wage-row-rates .actual > strong { font-size: 22px; }
+  .wage-row-rates .actual > small { font-size: 12px; }
   .wage-row-actions { grid-area: actions; grid-column: auto; align-self: end; justify-content: flex-end; gap: 0; margin-top: 0; }
   .wage-row-act { padding: 6px 8px; font-size: 13px; }
 }
