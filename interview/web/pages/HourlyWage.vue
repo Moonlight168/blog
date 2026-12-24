@@ -123,12 +123,28 @@ const segments = computed(() => {
   };
 });
 
+type WageSortKey = "actual" | "nominal";
+
+const sortOptions: ReadonlyArray<{ key: WageSortKey; label: string }> = [
+  { key: "actual", label: "实际时薪" },
+  { key: "nominal", label: "表面时薪" },
+];
+const sortKey = ref<WageSortKey>("actual");
+
+/** 历史岗位按所选时薪从高到低排；并列时看实际时薪，再按新保存的在前 */
 const jobCards = computed(() =>
-  jobs.value.map((job) => ({
-    job,
-    breakdown: calculateHourlyWage(job),
-    schedule: scheduleLabelForWorkDays(job.workDays),
-  })),
+  jobs.value
+    .map((job) => ({
+      job,
+      breakdown: calculateHourlyWage(job),
+      schedule: scheduleLabelForWorkDays(job.workDays),
+    }))
+    .sort((a, b) => {
+      const primary = sortKey.value === "actual"
+        ? b.breakdown.actualHourly - a.breakdown.actualHourly
+        : b.breakdown.nominalHourly - a.breakdown.nominalHourly;
+      return primary || (b.breakdown.actualHourly - a.breakdown.actualHourly) || (b.job.id - a.job.id);
+    }),
 );
 
 /** 保存了多个岗位时，给实际时薪最高的那条挂个标记 */
@@ -282,7 +298,7 @@ onMounted(() => {
     </div>
 
     <div class="wage-stage">
-      <form class="wage-form" @submit.prevent="saveJob">
+      <form class="wage-form" novalidate @submit.prevent="saveJob">
         <div class="wage-form-title">
           <h2>{{ editingId === null ? "岗位信息" : "编辑岗位" }}</h2>
           <button v-if="editingId !== null" type="button" class="wage-link" :disabled="saving" @click="cancelEdit">取消编辑</button>
@@ -321,7 +337,7 @@ onMounted(() => {
                   v-model="form.salaryAmount"
                   type="number"
                   min="0"
-                  step="100"
+                  step="any"
                   inputmode="decimal"
                   :placeholder="form.salaryPeriod === 'month' ? '如：8800' : '如：400'"
                   aria-label="薪资金额"
@@ -352,7 +368,7 @@ onMounted(() => {
                   type="number"
                   min="1"
                   max="31"
-                  step="0.5"
+                  step="any"
                   inputmode="decimal"
                   aria-label="每月工作天数"
                   @input="markCustom"
@@ -360,7 +376,7 @@ onMounted(() => {
                 <em>天</em>
               </span>
             </div>
-            <p class="wage-field-hint">双休 22 天 · 大小周 24 天 · 单休 26 天（折合月均），切「手动」可直接改数字</p>
+            <p class="wage-field-hint wage-hint-schedule">双休 22 天 · 大小周 24 天 · 单休 26 天（折合月均），切「手动」可直接改数字</p>
           </div>
 
           <div class="wage-field wide">
@@ -375,15 +391,18 @@ onMounted(() => {
               </select>
               <span class="wage-time-note">{{ netWorkLabel }}</span>
             </div>
-            <p class="wage-field-hint">每日工时不包含午休：下班时间 − 上班时间 − 午休 = 净工时</p>
+            <p class="wage-field-hint">
+              <span class="wage-hint-full">每日工时不包含午休：下班时间 − 上班时间 − 午休 = 净工时</span>
+              <span class="wage-hint-short">不含午休：下班 − 上班 − 午休 = 净工时</span>
+            </p>
           </div>
           <label class="wage-field">
             <span>单程通勤（分钟）</span>
-            <input id="wage-commute" v-model="form.commuteOneWayMinutes" type="number" min="0" max="360" step="5" inputmode="numeric" />
+            <input id="wage-commute" v-model="form.commuteOneWayMinutes" type="number" min="0" max="360" step="any" inputmode="numeric" />
           </label>
           <label class="wage-field">
             <span>每日午休（分钟）</span>
-            <input id="wage-lunch" v-model="form.lunchMinutes" type="number" min="0" max="720" step="5" inputmode="numeric" />
+            <input id="wage-lunch" v-model="form.lunchMinutes" type="number" min="0" max="720" step="any" inputmode="numeric" />
           </label>
           <label class="wage-field wide">
             <span>备注 <em>可选</em></span>
@@ -426,7 +445,7 @@ onMounted(() => {
             <li><i class="wage-dot lunch"></i>午休 {{ minutesLabel(draft.lunchMinutes) }}</li>
           </ul>
           <p class="wage-result-foot">
-            每天投入 <strong>{{ hours(preview.dailyTotalHours) }}</strong>，每月 <strong>{{ hours(preview.monthlyTotalHours) }}</strong>，其中通勤和午休占 {{ hours(preview.monthlyExtraHours) }}。
+            每天投入 <strong>{{ hours(preview.dailyTotalHours) }}</strong>，每月 <strong>{{ hours(preview.monthlyTotalHours) }}</strong><span class="wage-foot-extra">，其中通勤和午休占 {{ hours(preview.monthlyExtraHours) }}</span>。
           </p>
         </template>
         <template v-else>
@@ -457,7 +476,20 @@ onMounted(() => {
     <section class="wage-saved">
       <div class="wage-saved-head">
         <h2>历史岗位</h2>
-        <span class="wage-saved-count">{{ jobs.length ? `${jobs.length} 个` : "还没有保存" }}</span>
+        <div class="wage-saved-tools">
+          <div class="wage-sort" role="group" aria-label="历史岗位排序">
+            <button
+              v-for="option in sortOptions"
+              :key="option.key"
+              type="button"
+              class="wage-sort-btn"
+              :class="{ active: sortKey === option.key }"
+              :aria-pressed="sortKey === option.key"
+              @click="sortKey = option.key"
+            >按{{ option.label }}</button>
+          </div>
+          <span class="wage-saved-count">{{ jobs.length ? `${jobs.length} 个` : "还没有保存" }}</span>
+        </div>
       </div>
 
       <div v-if="listError" class="wage-empty">
@@ -466,7 +498,7 @@ onMounted(() => {
       </div>
       <div v-else-if="loading" class="wage-empty">正在读取历史岗位…</div>
       <div v-else-if="!jobCards.length" class="wage-empty">
-        还没有保存的岗位，填好上面的数字点「保存岗位」留档，之后可以横向对比。
+        还没有保存的岗位，填好数字点「保存岗位」就能留档对比。
       </div>
       <ul v-else class="wage-list">
         <li

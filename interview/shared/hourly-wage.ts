@@ -86,7 +86,7 @@ export const HOURLY_WAGE_DEFAULTS = {
   workStartMinutes: 9 * 60,
   workEndMinutes: 18 * 60,
   commuteOneWayMinutes: 30,
-  lunchMinutes: 60,
+  lunchMinutes: 90,
 } as const;
 
 export const SALARY_PERIOD_OPTIONS: ReadonlyArray<{ key: SalaryPeriod; label: string; unit: string }> = [

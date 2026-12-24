@@ -18,6 +18,10 @@ const sharedBindings = {
   salaryPeriodOptions: SALARY_PERIOD_OPTIONS,
   scheduleOptions: WORK_SCHEDULES,
   timeOptions: TIME_OPTIONS,
+  sortOptions: [
+    { key: "actual", label: "实际时薪" },
+    { key: "nominal", label: "表面时薪" },
+  ],
   formatClock,
   loadJobs() {}, saveJob() {}, resetForm() {}, startEdit() {}, cancelEdit() {}, removeJob() {},
   pickSchedule() {}, markCustom() {}, pickSalaryPeriod() {},
@@ -48,6 +52,7 @@ test("时薪计算器展示月/日薪切换、上下班时间范围、单程通�
         workStartMinutes: 540, workEndMinutes: 1080, commuteOneWayMinutes: "30", lunchMinutes: "60", note: job.note,
       },
       netWorkLabel: "扣除午休后工作 8.0 小时",
+      sortKey: "actual",
       schedule: "double",
       jobs: [job],
       jobCards: [{ job, breakdown, schedule: "双休" }],
@@ -71,6 +76,9 @@ test("时薪计算器展示月/日薪切换、上下班时间范围、单程通�
   assert.match(html, /月薪/);
   assert.match(html, /日薪/);
   assert.match(html, /元 \/ 月/);
+  // 数字输入不靠浏览器原生 step/min 校验拦住，像日薪 150 这类正常金额都能直接保存
+  assert.match(html, /novalidate/);
+  assert.doesNotMatch(html, /step="100"/);
   // 通勤按单程输入，结果里显示往返（30 × 2 = 60 分钟）
   assert.match(html, /单程通勤/);
   assert.match(html, /每日工时 \+ 单程通勤 × 2 \+ 午休/);
@@ -99,6 +107,9 @@ test("时薪计算器展示月/日薪切换、上下班时间范围、单程通�
   assert.match(html, /2026 暑期实习/);
   assert.match(html, /月薪 ¥8800\.00/);
   assert.match(html, /双休 22 天\/月/);
+  // 历史岗位可以按实际时薪 / 表面时薪排序
+  assert.match(html, /按实际时薪/);
+  assert.match(html, /按表面时薪/);
   assert.match(html, /编辑/);
   assert.match(html, /删除/);
 });
@@ -116,6 +127,7 @@ test("没有填好数字时结果区给出提示而不是空白", async () => {
         workStartMinutes: 540, workEndMinutes: 1080, commuteOneWayMinutes: "30", lunchMinutes: "60", note: "",
       },
       netWorkLabel: "扣除午休后工作 8.0 小时",
+      sortKey: "actual",
       schedule: "double",
       jobs: [], jobCards: [], bestJobId: null, loading: false, listError: "", saving: false, formError: "", editingId: null,
       draft: {

@@ -90,9 +90,9 @@ test("输入不完整时返回全 0，不出现 NaN", () => {
   }
 });
 
-test("默认值按双休 22 天、09:00–18:00、单程通勤 30 分钟、午休 60 分钟", () => {
+test("默认值按双休 22 天、09:00–18:00、单程通勤 30 分钟、午休 90 分钟", () => {
   assert.deepEqual({ ...HOURLY_WAGE_DEFAULTS }, {
-    workDays: 22, workStartMinutes: 540, workEndMinutes: 1080, commuteOneWayMinutes: 30, lunchMinutes: 60,
+    workDays: 22, workStartMinutes: 540, workEndMinutes: 1080, commuteOneWayMinutes: 30, lunchMinutes: 90,
   });
 });
 

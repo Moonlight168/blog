@@ -844,6 +844,7 @@ main { height: calc(100vh - 72px); height: calc(100dvh - 72px); }
 .wage-time-row > em { color: #8a938f; font-size: 12px; font-style: normal; }
 .wage-time-note { margin-left: auto; color: #8a938f; font-size: 12px; line-height: 1.5; }
 .wage-field-hint { margin: 0; color: #a0a6a2; font-size: 11px; line-height: 1.5; }
+.wage-hint-short { display: none; }
 .wage-form-error { margin: 14px 0 0; color: #b3261e; font-size: 12px; line-height: 1.6; }
 .wage-actions { display: flex; align-items: center; gap: 10px; margin-top: 22px; }
 .wage-submit { height: 40px; padding: 0 22px; border: 1px solid #173f36; border-radius: 10px; background: #173f36; color: #f6d679; font: inherit; font-size: 13px; font-weight: 700; letter-spacing: .02em; cursor: pointer; transition: background .16s ease, border-color .16s ease; }
@@ -893,6 +894,11 @@ main { height: calc(100vh - 72px); height: calc(100dvh - 72px); }
 .wage-saved { margin-top: 40px; }
 .wage-saved-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding-bottom: 10px; border-bottom: 1px solid #dcd7ca; }
 .wage-saved-head h2 { margin: 0; font-family: Georgia, "STSong", serif; font-size: 18px; font-weight: 600; color: #1f2b27; }
+.wage-saved-tools { display: inline-flex; align-items: center; gap: 12px; flex-wrap: wrap; justify-content: flex-end; }
+.wage-sort { display: inline-flex; gap: 2px; padding: 2px; border: 1px solid #e6e2d7; border-radius: 999px; background: #fcfbf7; }
+.wage-sort-btn { padding: 3px 10px; border: 0; border-radius: 999px; background: transparent; color: #8a938f; font: inherit; font-size: 11.5px; white-space: nowrap; cursor: pointer; transition: background .15s ease, color .15s ease, box-shadow .15s ease; }
+.wage-sort-btn:hover { color: #1f2b27; }
+.wage-sort-btn.active { background: #fff; color: #173f36; font-weight: 600; box-shadow: 0 1px 2px rgba(31, 43, 39, .12); }
 .wage-saved-count { color: #a0a6a2; font-size: 11.5px; font-variant-numeric: tabular-nums; }
 .wage-empty { padding: 30px 0 6px; color: #8a938f; font-size: 12.5px; line-height: 1.75; text-align: center; }
 .wage-empty p { margin: 0 0 10px; }
@@ -925,18 +931,77 @@ main { height: calc(100vh - 72px); height: calc(100dvh - 72px); }
   .wage-row { grid-template-columns: minmax(0, 1fr) auto; gap: 12px 16px; }
   .wage-row-actions { grid-column: 1 / -1; justify-content: flex-end; margin-top: -4px; }
 }
+/* 手机端：减掉重复说明、字号统一到 13–16px、输入框 16px 防止 iOS 聚焦放大 */
 @media (max-width: 600px) {
-  .wage-form { padding: 22px 18px; }
-  .wage-result { padding: 24px 18px; }
+  .wage-page { padding: 22px 16px 44px; }
+  .wage-page .eyebrow, .wage-page .page-title .muted { display: none; }
+  .wage-page .page-title { margin-bottom: 16px; }
+  .wage-page .page-title h1 { margin: 0; font-size: 26px; }
+  .wage-stage { border-radius: 18px; }
+  .wage-form { padding: 20px 16px 18px; }
+  .wage-form-title { margin-bottom: 14px; }
+  .wage-form-title h2 { font-size: 17px; }
+  .wage-link { font-size: 13px; }
   .wage-fields { grid-template-columns: 1fr; gap: 14px; }
+  .wage-field { gap: 6px; }
+  .wage-field > span { color: #4f5b57; font-size: 13px; letter-spacing: 0; }
+  .wage-field input { height: 44px; padding: 0 12px; font-size: 16px; }
+  .wage-field-hint { color: #969d99; font-size: 12px; line-height: 1.55; }
+  .wage-hint-full, .wage-hint-schedule { display: none; }
+  .wage-hint-short { display: inline; }
   .wage-seg { flex-basis: 100%; }
-  .wage-days-wrap { margin-left: auto; }
-  .wage-time-row select { flex: 1 1 96px; }
-  .wage-time-note { flex: 1 1 100%; margin-left: 0; }
-  .wage-result-actual { font-size: 44px; }
-  .wage-explain-body { grid-template-columns: 1fr; }
-  .wage-row { grid-template-columns: 1fr; gap: 10px; }
-  .wage-row-rates { gap: 20px; }
-  .wage-row-actions { grid-column: auto; justify-content: flex-start; margin-top: 0; }
+  .wage-seg-btn { height: 38px; padding: 0 4px; font-size: 14px; }
+  .wage-salary-row { gap: 8px; }
+  .wage-seg-small { flex: 0 0 128px; }
+  .wage-money-wrap { flex: 1 1 0; gap: 8px; }
+  .wage-money-wrap em { font-size: 13px; }
+  .wage-schedule { gap: 8px; }
+  .wage-days-wrap { margin-left: 0; gap: 8px; }
+  .wage-days-wrap input { width: 84px; height: 42px; }
+  .wage-days-wrap em { font-size: 13px; }
+  .wage-time-row { gap: 8px; }
+  .wage-time-row select { flex: 1 1 0; min-width: 0; height: 44px; padding: 0 30px 0 12px; font-size: 16px; }
+  .wage-time-row > em { font-size: 13px; }
+  .wage-time-note { flex: 1 1 100%; margin-left: 0; color: #7b8580; font-size: 12.5px; }
+  .wage-actions { gap: 8px; margin-top: 18px; }
+  .wage-submit { flex: 1; height: 46px; font-size: 15px; }
+  .wage-reset { height: 46px; padding: 0 14px; font-size: 14px; }
+  .wage-result { padding: 20px 16px; }
+  .wage-result-label { margin-bottom: 8px; font-size: 12px; letter-spacing: .14em; }
+  .wage-result-actual { font-size: 42px; }
+  .wage-result-actual small { margin-left: 4px; font-size: 14px; }
+  .wage-result-sub, .wage-result-empty { margin-top: 10px; font-size: 13px; }
+  .wage-result-sub span { margin: 0 4px; }
+  .wage-bar { margin: 16px 0 10px; }
+  .wage-legend { gap: 6px 14px; font-size: 13px; }
+  .wage-result-foot { margin-top: 0; padding-top: 14px; font-size: 13px; line-height: 1.65; }
+  .wage-foot-extra { display: none; }
+  .wage-explain { margin-top: 12px; }
+  .wage-explain summary { font-size: 13px; }
+  .wage-explain-body { grid-template-columns: 1fr; gap: 16px; margin-top: 12px; padding-top: 16px; }
+  .wage-explain-body h3 { margin-bottom: 6px; font-size: 15px; }
+  .wage-formula { font-size: 13px; }
+  .wage-explain-body p:last-child { font-size: 13.5px; }
+  .wage-explain-note { font-size: 13px !important; line-height: 1.7; }
+  .wage-saved { margin-top: 30px; }
+  .wage-saved-head { gap: 8px; }
+  .wage-saved-head h2 { font-size: 19px; }
+  .wage-saved-tools { gap: 8px; }
+  .wage-sort-btn { padding: 4px 10px; font-size: 12.5px; }
+  .wage-saved-count { font-size: 13px; }
+  .wage-empty { padding: 24px 0 4px; font-size: 13.5px; }
+  .wage-row { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "main main" "rates actions"; gap: 12px 8px; padding: 16px 0; }
+  .wage-row-main { grid-area: main; }
+  .wage-row-title h3 { font-size: 16px; }
+  .wage-tag { padding: 1px 8px; font-size: 11px; }
+  .wage-row-note { font-size: 13px; }
+  .wage-row-params { margin-top: 6px; color: #8a938f; font-size: 13px; line-height: 1.65; }
+  .wage-row-rates { grid-area: rates; align-items: flex-end; gap: 18px; }
+  .wage-row-rates span { font-size: 12px; }
+  .wage-row-rates strong { font-size: 16px; }
+  .wage-row-rates .actual strong { font-size: 22px; }
+  .wage-row-rates .actual small { font-size: 12px; }
+  .wage-row-actions { grid-area: actions; grid-column: auto; align-self: end; justify-content: flex-end; gap: 0; margin-top: 0; }
+  .wage-row-act { padding: 6px 8px; font-size: 13px; }
 }
 
