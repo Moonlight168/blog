@@ -360,8 +360,8 @@ test("简历深挖：不选目标岗位时不注入 JD，只按所选板块出�
         resumeFocus: "project", resumeExcerpt: "简历", skillSnapshot: "",
       }),
     });
-    const messages = lastBody().messages;
-    assert.ok(!JSON.stringify(messages).includes("LangGraph"), "简历深挖不该带 JD 正文");
+    const messages = bodies[0].messages;
+    assert.ok(!JSON.stringify(bodies).includes("LangGraph"), "简历深挖不该带 JD 正文");
     assert.match(String(messages[0].content), /实习与项目经历/, "项目方向要限定在实习/项目板块");
     assert.match(String(messages[0].content), /一次只问一件事/, "一题只推进一件事，别把评估/做法/取舍挤在一问里");
     assert.match(String(messages[0].content), /假设场景/, "问经历不许用假设场景顶替真实做过的那一次");
@@ -482,7 +482,7 @@ test("项目题先固定题干，再用命中的底稿修正参考答案", async
       await agent.generateQuestion({ session });
       assert.doesNotMatch(String(body().messages[0].content), /可查阅的项目资料/);
     });
-    // 优化项目题也强制注入；没有 phase 的优化仍由模型决定是否查阅
+    // 新旧会话的项目题都按已知项目名直接注入。
     await withStubbedChat({ standardAnswer: "**锚点**：`锁`\n1. **锁**：Redis" }, async (agent, body) => {
       const content = await agent.optimizeAnswer({ title: "项目A 里怎么加锁？", answer: "旧答案", instruction: "更精简", resumePath, phase: "project" });
       assert.doesNotMatch(String(body().messages[0].content), /可查阅的项目资料/);
@@ -490,9 +490,9 @@ test("项目题先固定题干，再用命中的底稿修正参考答案", async
       assert.match(String(body().messages[1].content), /真实事实：用 Redis 锁/);
       assert.equal(content, "**锚点**：`锁`\n1. **锁**：Redis");
     });
-    await withSequence([JSON.stringify({ readProject: "项目A" }), JSON.stringify({ standardAnswer: "**锚点**：`锁`\n1. **锁**：Redis" })], async (agent) => {
+    await withStubbedChat({ standardAnswer: "**锚点**：`锁`\n1. **锁**：Redis" }, async (agent) => {
       const content = await agent.optimizeAnswer({ title: "项目A 里怎么加锁？", answer: "旧答案", instruction: "更精简", resumePath });
-      assert.match(String(lastBody().messages[1].content), /【已查阅项目事实 · 项目A】/);
+      assert.match(String(lastBody().messages[1].content), /【项目事实 · 项目A】/);
       assert.equal(content, "**锚点**：`锁`\n1. **锁**：Redis");
     });
   } finally {
@@ -747,13 +747,14 @@ test("对象没闭合要说清楚，而不是抛一句看不懂的解析错", ()
 
 test("项目经历题允许基础业务与表字段细节，不编造标准答案", async () => {
   const session = makeSession({ mode: "jd", jdPath: "", resumeFocus: "project" });
-  await withStubbedChat({ title: "你负责的模块用了哪些核心表？", standardAnswer: "回答框架", topic: "数据库", framework: "process" }, async (agent, body) => {
+  await withStubbedChat({ title: "你负责的模块用了哪些核心表？", standardAnswer: "回答框架", topic: "数据库", framework: "process" }, async (agent) => {
     await agent.generateQuestion({ session });
-    const system = String((body().messages as Array<{ content: string }>)[0].content);
+    const system = String(bodies[0].messages[0].content);
     assert.match(system, /核心表/);
     assert.match(system, /关键字段/);
     assert.match(system, /允许介绍项目基本信息/);
     assert.match(system, /未知的真实表名/);
+    assert.match(String(lastBody().messages[1].content), /未定位到与本题对应的资料/);
   });
 });
 

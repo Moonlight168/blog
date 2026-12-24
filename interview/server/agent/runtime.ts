@@ -9,6 +9,7 @@ import { withAbortSignal } from "@earendil-works/pi-agent-core/harness/context";
 import { AGENT_CONTEXT, assertRunSucceeded, compactIfNeeded, createEnv, createSessionRepo, createToolEnv, openOrCreateSession, readTurnReply } from "./session.ts";
 import { buildTools, type Evaluation } from "./tools.ts";
 import { prepareWorkspace } from "./workspace.ts";
+import { projectEvidence, projectEvidenceBlock } from "../modules/interview/project-facts.ts";
 import type { ServiceConfig } from "../infra/config/index.ts";
 import type { Session } from "../../shared/types.ts";
 import { EVENT } from "../../shared/events.ts";
@@ -91,10 +92,12 @@ export class InterviewChatAgent {
     runtime.emit = onEvent;
 
     const question = session.currentQuestion;
+    const facts = question ? projectEvidenceBlock(projectEvidence(session, question)) : "";
     const prompt = [
       renderPrompt("chat/input#1", { v1: question?.title || "（尚未出题）" }),
       renderPrompt("chat/input#2", { v1: question?.prompt || question?.title || "无" }),
       renderPrompt("chat/input#3", { v1: question?.standardAnswer || "无" }),
+      ...(facts ? [facts] : []),
       renderPrompt("chat/input#4", { v1: text }),
       ...(followupOnly ? [renderPrompt(session.status === "completed" ? "chat/input#5" : "chat/input#6")] : []),
     ].join("\n");

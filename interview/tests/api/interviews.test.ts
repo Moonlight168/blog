@@ -51,6 +51,59 @@ test("点评优化先预览再应用，只改评语并同步消息，原分数�
   assert.equal(messages[2].content, "优点明确，下一次补充边界。");
 });
 
+test("优化历史题的答案、点评和追问时使用原题所属项目与候选人澄清", async (t) => {
+  const { agent } = await import("../../server/context.ts");
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "optimize-project-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const facts = path.join(root, "面试准备", "项目事实");
+  fs.mkdirSync(facts, { recursive: true });
+  fs.writeFileSync(path.join(facts, "示例项目.md"), "## 事实速查（答案生成用）\n\n- 放宽约束，保留原值。");
+  const received: string[] = [];
+  for (const method of ["optimizeAnswer", "optimizeEvaluation", "optimizeFollowup"] as const) {
+    const original = agent[method];
+    agent[method] = async ({ projectContext }) => {
+      received.push(projectContext ?? "");
+      return "优化结果";
+    };
+    t.after(() => { Object.assign(agent, { [method]: original }); });
+  }
+  const attempt = { id: 7, title: "历史记录怎么兼容？", rawAnswer: "放宽约束", standardAnswer: "先回填",
+    evaluation: JSON.stringify({ score: 80, comment: "少了回填" }) };
+  const messages = [
+    { id: 11, role: "assistant", kind: "question", content: "原题的完整题干", payload: JSON.stringify({ phase: "project", category: "我的项目 / 示例项目答题框架" }) },
+    { id: 12, role: "user", kind: "text", content: attempt.rawAnswer },
+    { id: 13, role: "assistant", kind: "evaluation", content: "少了回填" },
+    { id: 14, role: "assistant", kind: "answer", content: "先回填" },
+    { id: 15, role: "user", kind: "text", content: "只改字段约束，没有改旧字段值" },
+    { id: 16, role: "assistant", kind: "followup", content: "检查回填" },
+    { id: 17, role: "assistant", kind: "question", content: "下一道题" },
+    { id: 18, role: "user", kind: "text", content: "下一道题的作答" },
+  ];
+  DatabaseSync.statement = (sql) => {
+    if (sql.startsWith("SELECT * FROM sessions")) return { get: () => ({
+      id: "historical-project", status: "completed", series: "岗位定制", resume_path: path.join(root, "示例.md"),
+      current_question: JSON.stringify({ title: "下一道题" }), paper_questions: "[]",
+    }) };
+    if (sql.startsWith("SELECT") && sql.includes("FROM messages")) return { all: () => messages };
+    if (sql.startsWith("SELECT") && sql.includes("FROM attempts")) return { all: () => [attempt] };
+    throw new Error(`未预期的查询：${sql}`);
+  };
+  const base = await serveRoutes(t, routes);
+  for (const target of [{ attemptId: 7 }, { attemptId: 7, target: "evaluation" }, { messageId: 16 }]) {
+    const response = await fetch(base + API.interviewOptimize("historical-project"), {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...target, instruction: "更准确" }),
+    });
+    assert.equal(response.status, 200, await response.text());
+  }
+  assert.equal(received.length, 3);
+  for (const context of received) {
+    assert.match(context, /放宽约束，保留原值/);
+    assert.match(context, /原题的完整题干/);
+    assert.match(context, /只改字段约束，没有改旧字段值/);
+    assert.doesNotMatch(context, /下一道题/);
+  }
+});
+
 test("HTTP 暂停后继续恢复 active，并扣除暂停时间", async (t) => {
   let row: Record<string, unknown> = {
     id: "pause-test", status: "active", started_at: new Date().toISOString(),

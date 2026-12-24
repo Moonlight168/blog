@@ -2,7 +2,7 @@ import { readPrompt, renderPrompt } from "../../infra/prompts.ts";
 import { apiUrl } from "../../infra/config/index.ts";
 import { MAX_PROSE_LINES, normalizeAnchor } from "../archive/format.ts";
 import { answerFramework, type AnswerFramework } from "./framework.ts";
-import { factsCatalogText, findProjectFact, matchProjectFact, readProjectFacts, type ProjectFact } from "./project-facts.ts";
+import { factsCatalogText, findProjectFact, projectEvidence, projectEvidenceBlock, readProjectFacts } from "./project-facts.ts";
 import { resumeForPrompt } from "./plan.ts";
 import { friendlyNetworkError, httpStatusHint } from "../../infra/network.ts";
 import type { ServiceConfig } from "../../infra/config/index.ts";
@@ -263,18 +263,6 @@ export class InterviewAgent {
     return this.#chat([{ role: "system", content: system }, { role: "user", content: user }], temperature, options);
   }
 
-  /** 按调用方给出的先后顺序，从题目或考点定位项目事实。 */
-  #forceProjectFacts(session: SessionWithFocus, matchTexts: (string | undefined)[]): { fact: ProjectFact | null; facts: ProjectFact[] } {
-    const facts = readProjectFacts(session.resumePath);
-    if (!facts.length) return { fact: null, facts };
-    for (const text of matchTexts) {
-      if (!text) continue;
-      const hit = matchProjectFact(facts, text);
-      if (hit) return { fact: hit, facts };
-    }
-    return { fact: null, facts };
-  }
-
   /** 答案优化时，允许模型从目录选择一份项目资料。 */
   async #jsonWithProjectFacts(system: string, user: string, temperature: number, options: any, resumePath?: string): Promise<any> {
     const facts = readProjectFacts(resumePath);
@@ -482,19 +470,14 @@ export class InterviewAgent {
 
   /** 题干和框架确定后，按最终题目对应的项目核实参考答案。 */
   async #groundProjectAnswer(session: SessionWithFocus, question: Record<string, any>): Promise<void> {
-    const projectScope = question.phase === "project" || session.series === "我的项目";
-    const { fact } = this.#forceProjectFacts(session, [
-      `${question.title}\n${question.prompt ?? ""}`,
-      projectScope ? session.nextFocus?.anchor : undefined,
-      projectScope ? session.chapterPath : undefined,
-    ]);
-    if (!fact) return;
+    const evidence = projectEvidence(session, question, session.nextFocus?.anchor);
+    if (!evidence.inScope) return;
     const result = await this.#json(
       renderPrompt("interview/project-answer#system", {
         framework: question.framework, style: answerSceneBlock(session, question.phase),
-      }),
+      }) + renderPrompt("interview/project-answer#grounding"),
       renderPrompt("interview/project-answer#input", {
-        question: String(question.prompt ?? question.title), resume: resumeBlock(session), facts: fact.content,
+        question: String(question.prompt ?? question.title), resume: resumeBlock(session), facts: projectEvidenceBlock(evidence),
       }),
       STABLE_TEMPERATURE, { operation: "project_answer", maxTokens: 1_800 },
     );
@@ -502,6 +485,7 @@ export class InterviewAgent {
       throw new Error("模型未生成项目参考答案，请重试出题");
     }
     question.standardAnswer = normalizeAnchor(result.standardAnswer);
+    if (evidence.fact) question.projectName = evidence.fact.name;
   }
 
   /**
@@ -637,21 +621,22 @@ export class InterviewAgent {
    * 二次优化标准答案：严格按用户这次的提示词改，但仍守住锚点格式与事实边界。
    * 不走归档校验（校验只认格式，不认用户的修改意图），调用方负责最终 normalize。
    */
-  async optimizeAnswer({ title, answer, rawAnswer, instruction, resumePath, resumeExcerpt, phase }: {
-    title: string; answer: string; rawAnswer?: string; instruction: string; resumePath?: string; resumeExcerpt?: string; phase?: string;
+  async optimizeAnswer({ title, answer, rawAnswer, instruction, resumePath, resumeExcerpt, phase, projectContext }: {
+    title: string; answer: string; rawAnswer?: string; instruction: string; resumePath?: string; resumeExcerpt?: string; phase?: string; projectContext?: string;
   }): Promise<string> {
     const resume = resumeForPrompt(String(resumeExcerpt ?? ""), phase);
-    // 项目题的优化也必须查项目事实：按题目标题直接命中注入；命中不到再走模型自选目录
-    const forced = phase === "project" ? matchProjectFact(readProjectFacts(resumePath), title) : null;
+    const grounding = projectContext ?? projectEvidenceBlock(projectEvidence(
+      { resumePath: resumePath ?? "", chapterPath: "", series: "" }, { title, phase },
+    ));
     const user = renderPrompt("interview/answer-optimize#input", {
       v1: title,
       v2: rawAnswer ? renderPrompt("interview/answer-optimize#input-yes", { v1: rawAnswer }) : "",
       v3: answer,
       v4: instruction,
-      v5: `${resume ? `\n候选人简历：\n${resume}\n` : ""}${forced ? `\n【项目事实 · ${forced.name}】（仅作核对：只引用与本题相关的部分，不要逐条照搬；不要改动题干，也不要提及「底稿」「材料」）\n${forced.content}\n` : ""}`,
+      v5: `${resume ? `\n候选人简历：\n${resume}\n` : ""}${grounding ? `${grounding}\n\n` : ""}`,
     });
-    const result = forced
-      ? await this.#json(renderPrompt("interview/answer-optimize#system"), user, STABLE_TEMPERATURE, { operation: "answer_optimize", maxTokens: 2_500 })
+    const result = grounding || phase === "basics" || phase === "view"
+      ? await this.#json(renderPrompt("interview/answer-optimize#system") + (grounding ? renderPrompt("interview/project-answer#grounding") : ""), user, STABLE_TEMPERATURE, { operation: "answer_optimize", maxTokens: 2_500 })
       : await this.#jsonWithProjectFacts(
           renderPrompt("interview/answer-optimize#system"),
           user,
@@ -663,12 +648,12 @@ export class InterviewAgent {
   }
 
   /** 二次优化追问回应：按用户要求改，口吻和事实保持原样 */
-  async optimizeFollowup({ question, answer, instruction }: {
-    question: string; answer: string; instruction: string;
+  async optimizeFollowup({ question, answer, instruction, projectContext = "" }: {
+    question: string; answer: string; instruction: string; projectContext?: string;
   }): Promise<string> {
     const result = await this.#json(
-      renderPrompt("interview/followup-optimize#system"),
-      renderPrompt("interview/followup-optimize#input", { v1: question ? renderPrompt("interview/followup-optimize#input-yes", { v1: question }) : "", v2: answer, v3: instruction }),
+      renderPrompt("interview/followup-optimize#system") + (projectContext ? renderPrompt("interview/project-answer#grounding") : ""),
+      renderPrompt("interview/followup-optimize#input", { v1: question ? renderPrompt("interview/followup-optimize#input-yes", { v1: question }) : "", v2: answer, v3: instruction }) + projectContext,
       STABLE_TEMPERATURE,
       { operation: "followup_optimize", maxTokens: 1_500 },
     );
@@ -676,12 +661,12 @@ export class InterviewAgent {
   }
 
   /** 只优化点评文字，原分数留在数据库中，不让模型重评。 */
-  async optimizeEvaluation({ question, rawAnswer, comment, score, instruction }: {
-    question: string; rawAnswer: string; comment: string; score: number; instruction: string;
+  async optimizeEvaluation({ question, rawAnswer, comment, score, instruction, projectContext = "" }: {
+    question: string; rawAnswer: string; comment: string; score: number; instruction: string; projectContext?: string;
   }): Promise<string> {
     const result = await this.#json(
-      renderPrompt("interview/evaluation-optimize#system"),
-      renderPrompt("interview/evaluation-optimize#input", { v1: question, v2: rawAnswer, v3: String(score), v4: comment, v5: instruction }),
+      renderPrompt("interview/evaluation-optimize#system") + (projectContext ? renderPrompt("interview/project-answer#grounding") : ""),
+      renderPrompt("interview/evaluation-optimize#input", { v1: question, v2: rawAnswer, v3: String(score), v4: comment, v5: instruction }) + projectContext,
       STABLE_TEMPERATURE,
       { operation: "evaluation_optimize", maxTokens: 1_500 },
     );

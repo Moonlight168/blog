@@ -17,6 +17,7 @@ import { removeWorkspace, workspacePathOf } from "../agent/workspace.ts";
 import { advanceInterview, handleInterviewFollowup, handleInterviewMessage, revealAnswer } from "../modules/interview/flow.ts";
 import { questionPayload } from "../modules/interview/plan.ts";
 import { attemptMessageIds, followupsByAttempt, questionStats } from "../modules/interview/transcript.ts";
+import { projectEvidence, projectEvidenceBlock } from "../modules/interview/project-facts.ts";
 import { listRealInterviews, readRealInterview } from "../modules/interview/real.ts";
 import {
   HR_CHAPTER, HR_SERIES, agent, recordAnswer, attemptStats, averageScore,
@@ -495,8 +496,10 @@ export default [
       if (kind !== "followup" && !attempt) throw new HttpError(404, "作答记录不存在");
       const blockIds = attempt ? attemptMessageIds(messages, attempts.length, index) : [];
       const linkedMessage = selectedMessage ?? messages.find((item) => item.id !== undefined && blockIds.includes(item.id) && item.kind === kind);
-      const questionMessage = messages.find((item) => item.id !== undefined && blockIds.includes(item.id) && item.kind === "question");
-      const questionPhaseRaw = (questionMessage?.payload as { phase?: unknown } | null)?.phase;
+      const questionMessage = messages.find((item) => item.id !== undefined && blockIds.includes(item.id) && item.kind === "question")
+        ?? (selectedMessage && messages.findLast((item) => item.kind === "question" && Number(item.id) < messageId));
+      const metadata = questionMessage?.payload as { phase?: unknown; category?: unknown; projectName?: unknown } | null;
+      const questionPhaseRaw = metadata?.phase;
       const questionPhase = typeof questionPhaseRaw === "string" ? questionPhaseRaw : undefined;
       const evaluation = attempt ? JSON.parse(attempt.evaluation) as { score: number; comment: string } : null;
       const current = kind === "followup" ? String(selectedMessage?.content ?? "")
@@ -504,14 +507,31 @@ export default [
       if (!current) throw new HttpError(409, "原内容为空，无法优化");
 
       if (!applying) {
+        const projectFacts = projectEvidenceBlock(projectEvidence(session, {
+          title: attempt?.title,
+          prompt: questionMessage?.content,
+          topic: metadata?.category,
+          projectName: metadata?.projectName,
+          phase: questionPhase,
+        }));
+        const questionIndex = questionMessage ? messages.indexOf(questionMessage) : -1;
+        const nextQuestionIndex = messages.findIndex((item, i) => i > questionIndex && item.kind === "question");
+        const clarifications = questionIndex >= 0
+          ? messages.slice(questionIndex + 1, nextQuestionIndex < 0 ? undefined : nextQuestionIndex)
+            .filter((item) => item.role === "user" && item.kind === "text" && item.content !== attempt?.rawAnswer)
+            .map((item) => item.content).join("\n").slice(-2_000)
+          : "";
+        const projectContext = projectFacts
+          ? `${projectFacts}${questionMessage ? `\n\n本题题干：\n${questionMessage.content}` : ""}${clarifications ? `\n\n候选人围绕本题的后续消息（仅核对改动范围）：\n${clarifications}` : ""}`
+          : "";
         const content = kind === "followup"
           ? await agent.optimizeFollowup({
               question: String(messages.filter((item) => item.id !== undefined && item.id < messageId && item.role === "user").at(-1)?.content ?? ""),
-              answer: current, instruction,
+              answer: current, instruction, projectContext,
             })
           : kind === "evaluation"
-            ? await agent.optimizeEvaluation({ question: String(attempt.title), rawAnswer: String(attempt.rawAnswer), comment: current, score: Number(evaluation?.score ?? 0), instruction })
-            : await agent.optimizeAnswer({ title: String(attempt.title), rawAnswer: String(attempt.rawAnswer), answer: current, instruction, resumePath: session.resumePath, resumeExcerpt: session.resumeExcerpt, phase: questionPhase });
+            ? await agent.optimizeEvaluation({ question: String(attempt.title), rawAnswer: String(attempt.rawAnswer), comment: current, score: Number(evaluation?.score ?? 0), instruction, projectContext })
+            : await agent.optimizeAnswer({ title: String(attempt.title), rawAnswer: String(attempt.rawAnswer), answer: current, instruction, resumePath: session.resumePath, resumeExcerpt: session.resumeExcerpt, phase: questionPhase, projectContext: projectContext || undefined });
         return { content, original: current };
       }
       if (String(body.original ?? "") !== current) throw new HttpError(409, "原内容已变化，请重新生成预览");

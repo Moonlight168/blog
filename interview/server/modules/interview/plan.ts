@@ -231,6 +231,7 @@ export function questionPayload(session: SessionWithFocus) {
     ...(question?.title ? { title: question.title } : {}),
     category: chapter ? [series, chapter].filter(Boolean).join(" / ") : "",
     phase: question?.phase ?? focus?.phase,
+    ...(question?.projectName ? { projectName: question.projectName } : {}),
     followup: depth > 0,
     framework,
     frameworkSource: framework ? "model" : undefined,

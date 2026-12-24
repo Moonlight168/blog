@@ -1,13 +1,13 @@
 /**
  * 项目事实底稿：从 private 的「面试准备/项目事实」目录读取各项目的「事实速查」段。
- * 不直接把底稿塞进 prompt——先把「项目名 + 一句话简介」目录交给模型，由模型自己决定
- * 是否需要查阅某个项目的详细事实（返回 {"readProject":"项目名"}），再按需注入。
+ * 按当前题的题干、归属章节和考点定位对应项目，只注入命中的资料。
  *
  * 路径跟着简历走（<简历所在目录>/面试准备/项目事实），换人只改简历配置，不写死目录名。
  */
 
 import fs from "node:fs";
 import path from "node:path";
+import type { Session } from "../../../shared/types.ts";
 
 /** 相对简历所在目录的底稿路径 */
 const FACTS_SUBDIR = path.join("面试准备", "项目事实");
@@ -122,6 +122,28 @@ export function matchProjectFact(facts: ProjectFact[], text: string): ProjectFac
     }
   }
   return best;
+}
+
+export function projectEvidence(session: Pick<Session, "resumePath" | "chapterPath" | "series">, question: {
+  title?: unknown;
+  prompt?: unknown;
+  phase?: unknown;
+  topic?: unknown;
+  projectName?: unknown;
+}, focus?: string): { fact: ProjectFact | null; inScope: boolean } {
+  const inScope = session.series === "我的项目" || question.phase === "project" || Boolean(question.projectName);
+  if (question.phase === "basics" || question.phase === "view") return { fact: null, inScope: false };
+  const facts = readProjectFacts(session.resumePath);
+  const named = typeof question.projectName === "string" ? findProjectFact(facts, question.projectName) : null;
+  const match = (value: unknown) => typeof value === "string" ? matchProjectFact(facts, value) : null;
+  const fact = named ?? match(`${question.title ?? ""}\n${question.prompt ?? ""}`)
+    ?? match(question.topic) ?? (inScope ? match(focus) ?? match(session.chapterPath) : null);
+  return { fact, inScope: inScope || Boolean(fact) };
+}
+
+export function projectEvidenceBlock({ fact, inScope }: ReturnType<typeof projectEvidence>): string {
+  if (fact) return `\n\n【项目事实 · ${fact.name}】\n${fact.content}`;
+  return inScope ? "\n\n【项目事实】未定位到与本题对应的资料。项目做法只能引用候选人已明确说明的内容，其他细节说明待确认。" : "";
 }
 
 /** 给模型看的项目目录：只列名字与一句话简介，不泄露正文 */

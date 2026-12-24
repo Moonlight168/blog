@@ -124,6 +124,29 @@ test("模型调用 submit_evaluation 时判为「回答」", async (t) => {
   assert.match(outcome.evaluation?.comment ?? "", /边界没说/);
 });
 
+test("项目章节的点评和追问都直接收到该项目事实，即使题干没写项目名", async (t) => {
+  const resumePath = makeResume(t);
+  const facts = path.join(path.dirname(resumePath), "面试准备", "项目事实");
+  fs.mkdirSync(facts, { recursive: true });
+  fs.writeFileSync(path.join(facts, "演示系统.md"), "## 事实速查（答案生成用）\n\n- 放宽既有列的非空约束，无须回填该列。");
+  const bodies: string[] = [];
+  const baseUrl = await fakeModel(t, [{ name: "submit_evaluation", arguments: { score: 90, comment: "说明了变更边界" } }], undefined, bodies);
+  const agent = new InterviewChatAgent({ config: { baseUrl, apiKey: "fake-key", model: "fake-model" } });
+  const session = {
+    ...makeSession(resumePath),
+    series: "我的项目",
+    chapterPath: "项目/演示系统答题框架.md",
+    currentQuestion: { title: "历史记录怎么兼容？", standardAnswer: "先回填旧列" },
+  };
+
+  await agent.run({ session, text: "只放宽了非空约束" });
+  await agent.run({ session, text: "为什么要回填？", followupOnly: true });
+  for (const request of [bodies[0], bodies.at(-1)!]) {
+    const lastMessage = JSON.parse(request).messages.at(-1).content;
+    assert.match(JSON.stringify(lastMessage), /放宽既有列的非空约束，无须回填该列/);
+  }
+});
+
 test("模型没有调用 submit_evaluation 时判为「追问」，回复取正文", async (t) => {
   const resumePath = makeResume(t);
   const baseUrl = await fakeModel(t, []);   // 只回文本、不调工具
