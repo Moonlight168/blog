@@ -36,6 +36,10 @@ function withAssetSources(source: string): string {
     if (!src || /^(?:[a-z]+:|\/\/)/iu.test(src)) return;
     image.setAttribute("src", assetUrl(src));
   });
+  // 滚动统一交给外层 .html-preview：iframe 自己一旦滚动，窄屏上就会并排冒出两条滚动条
+  const style = doc.createElement("style");
+  style.textContent = "html, body { overflow: hidden !important; }";
+  doc.head.appendChild(style);
   return `<!DOCTYPE html>${doc.documentElement.outerHTML}`;
 }
 
@@ -49,8 +53,13 @@ function fit() {
 
 function measure() {
   const doc = frame.value?.contentDocument;
-  if (!doc?.body) return;
-  const height = Math.max(doc.body.scrollHeight, doc.documentElement.scrollHeight);
+  const body = doc?.body;
+  if (!doc || !body) return;
+  // 量 body 自己的布局高度（含上下外边距）：documentElement.scrollHeight 会被当前 iframe 高度兜底，
+  // 内容变矮时缩不回去；而布局高度是小数，向上取整后 iframe 才不会因为差零点几像素再长出滚动条
+  const style = doc.defaultView?.getComputedStyle(body);
+  const margins = (parseFloat(style?.marginTop ?? "0") || 0) + (parseFloat(style?.marginBottom ?? "0") || 0);
+  const height = Math.max(body.scrollHeight, Math.ceil(body.getBoundingClientRect().height + margins));
   // 量到 0 说明内容还没排出来，保留当前高度，免得整页塌成一条线
   if (height > 0) pageHeight.value = height;
 }
@@ -62,14 +71,26 @@ function remeasureOnImages() {
   });
 }
 
+/** 内容排版后还会变（字体就位、图片撑开），跟着 body 的高度走，避免底部被裁或又多出滚动条 */
+function observeContent() {
+  contentObserver?.disconnect();
+  const doc = frame.value?.contentDocument;
+  if (!doc?.body) return;
+  contentObserver = new ResizeObserver(() => measure());
+  contentObserver.observe(doc.body);
+  void doc.fonts?.ready.then(() => measure());
+}
+
 function onLoad() {
   fit();
   measure();
+  observeContent();
   remeasureOnImages();
   window.setTimeout(measure, REMEASURE_DELAY_MS);
 }
 
 let observer: ResizeObserver | undefined;
+let contentObserver: ResizeObserver | undefined;
 
 onMounted(() => {
   fit();
@@ -78,7 +99,10 @@ onMounted(() => {
   observer.observe(host.value);
 });
 
-onBeforeUnmount(() => observer?.disconnect());
+onBeforeUnmount(() => {
+  observer?.disconnect();
+  contentObserver?.disconnect();
+});
 </script>
 
 <template>
@@ -97,7 +121,8 @@ onBeforeUnmount(() => observer?.disconnect());
 </template>
 
 <style scoped>
-.html-preview { width: 100%; height: 100%; overflow: auto; background: #ecebe6; }
+.html-preview { width: 100%; height: 100%; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; background: #ecebe6; }
 .html-preview-stage { margin: 0 auto; }
-.html-preview-frame { display: block; border: 0; background: #fff; transform-origin: top left; }
+/* 预览是静态稿：滚轮和触摸直接落在外层容器上，不交给 iframe，手机上才不会出现「双滚动条」 */
+.html-preview-frame { display: block; border: 0; background: #fff; transform-origin: top left; pointer-events: none; }
 </style>
